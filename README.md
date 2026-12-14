@@ -5,6 +5,17 @@ deterministic on-chain data collection with an LLM explanation layer so a user
 can inspect a wallet, read an evidence-backed report, and ask follow-up
 questions without treating the model as the source of truth.
 
+## Background
+
+Qorvi started from an interest in how on-chain funds are traced for
+anti-money-laundering (AML) work: where funds come from, where they go, and
+whether they pass through exchanges or bridges along the way. The wallet
+report, CEX transfer hints, bridge-usage classification, and risk flags grew
+out of that starting point, and the project later expanded toward broader
+wallet intelligence.
+
+It is a personal project, not a compliance tool. It does not screen against
+sanctions lists or provide regulatory-grade risk scoring.
 
 ## What It Does
 
