@@ -50,6 +50,7 @@ func main() {
 	clusters := buildClusterDetailService(clients)
 	shadowExits := buildShadowExitFeedService(clients)
 	firstConnections := buildFirstConnectionFeedService(clients)
+	screening := buildSanctionsScreeningService(clients)
 	alertRules := buildAlertRuleService(clients)
 	alertDelivery := buildAlertDeliveryService(clients)
 	watchlists := buildWatchlistService(clients)
@@ -72,6 +73,7 @@ func main() {
 		Clusters:            clusters,
 		ShadowExits:         shadowExits,
 		FirstConnections:    firstConnections,
+		Screening:           screening,
 		AlertRules:          alertRules,
 		AlertDelivery:       alertDelivery,
 		Watchlists:          watchlists,

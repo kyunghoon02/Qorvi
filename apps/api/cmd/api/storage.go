@@ -215,6 +215,16 @@ func buildFirstConnectionFeedService(clients *db.StorageClients) *service.FirstC
 	)
 }
 
+func buildSanctionsScreeningService(clients *db.StorageClients) *service.SanctionsScreeningService {
+	if clients == nil || clients.Postgres == nil {
+		return service.NewSanctionsScreeningService(repository.NewQueryBackedSanctionsScreeningRepository(nil))
+	}
+
+	return service.NewSanctionsScreeningService(
+		repository.NewQueryBackedSanctionsScreeningRepository(db.NewSanctionsStoreFromClients(clients)),
+	)
+}
+
 func buildAlertRuleService(clients *db.StorageClients) *service.AlertRuleService {
 	if clients == nil {
 		return service.NewAlertRuleService(repository.NewInMemoryAlertRuleRepository())
