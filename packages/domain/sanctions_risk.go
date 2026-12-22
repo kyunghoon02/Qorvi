@@ -38,6 +38,10 @@ const (
 	SanctionsRiskRuleThreeOrMoreHops SanctionsRiskRule = "three_or_more_hops_from_listed"
 	// A path leads to an address that has been removed from the list.
 	SanctionsRiskRulePathToDelisted SanctionsRiskRule = "path_to_delisted"
+	// A listed address is a source of the address's funds, at any distance,
+	// and no more than a small amount can have arrived from it. Anyone can
+	// send a little to any address, and the receiver cannot refuse it.
+	SanctionsRiskRuleSmallInbound SanctionsRiskRule = "small_inbound_from_listed"
 )
 
 // SanctionsRiskRuleLevels is the rule table: the level each rule contributes.
@@ -50,6 +54,40 @@ var SanctionsRiskRuleLevels = map[SanctionsRiskRule]SanctionsRiskLevel{
 	SanctionsRiskRuleTwoHops:                     SanctionsRiskMedium,
 	SanctionsRiskRuleThreeOrMoreHops:             SanctionsRiskLow,
 	SanctionsRiskRulePathToDelisted:              SanctionsRiskLow,
+	SanctionsRiskRuleSmallInbound:                SanctionsRiskLow,
+}
+
+// SanctionsRiskSmallAmounts says what counts as a small amount, by token key
+// (see ExposureTokenAmount.TokenKey). An amount at or below the value is
+// small. A token that is not here has no small amount.
+//
+// The values are this project's own choice, not a regulatory threshold. A
+// small transfer from a listed address is still a transfer from a listed
+// address, which is why a small amount lowers the level of a reason and never
+// removes the reason. 1,000 is borrowed from the amount above which the FATF
+// travel rule asks for originator and beneficiary information, in USD or EUR,
+// and is used for the two tokens here that are issued one to one against the
+// dollar. This service has no price data, so the amount for ETH is a fixed
+// number of ETH and not a dollar value.
+var SanctionsRiskSmallAmounts = map[string]string{
+	"native:ETH": "0.2",
+	// USDT and USDC on Ethereum mainnet.
+	"0xdac17f958d2ee523a2206206994597c13d831ec7": "1000",
+	"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": "1000",
+}
+
+// IsSmallSanctionsRiskAmount reports whether an amount is known and small.
+// An unknown amount is never small: the lower level needs evidence.
+func IsSmallSanctionsRiskAmount(amount *ExposureTokenAmount) bool {
+	if amount == nil {
+		return false
+	}
+	limit, listed := SanctionsRiskSmallAmounts[amount.TokenKey()]
+	if !listed {
+		return false
+	}
+	order, ok := CompareExposureAmounts(amount.Amount, limit)
+	return ok && order <= 0
 }
 
 // SanctionsRiskSubjectSelf is the direction of a reason about the address
@@ -156,6 +194,11 @@ func AssessSanctionsRisk(address string, direct []SanctionedAddress, findings []
 func exposureFindingRiskRule(finding ExposureFinding) SanctionsRiskRule {
 	if !finding.Active() {
 		return SanctionsRiskRulePathToDelisted
+	}
+	// Only what came in can be small. A transfer out is the address's own
+	// act, however little it sent.
+	if finding.Direction == ExposureDirectionInbound && IsSmallSanctionsRiskAmount(finding.MaxAmount) {
+		return SanctionsRiskRuleSmallInbound
 	}
 	switch {
 	case finding.Hops <= 1:
@@ -278,6 +321,9 @@ type SanctionsRiskReasonSummary struct {
 	EntityNames       []string `json:"entityNames"`
 	// TxHashes are the transfers of the path, in the order the value moved.
 	TxHashes []string `json:"txHashes"`
+	// MaxAmount is the most value that can have moved between the sanctioned
+	// address and this one. It is absent when that is not known.
+	MaxAmount *ExposureTokenAmount `json:"maxAmount,omitempty"`
 }
 
 // Summary returns the reasons in their compact form, in the same order.
@@ -305,6 +351,7 @@ func (a SanctionsRiskAssessment) Summary() []SanctionsRiskReasonSummary {
 		if reason.Finding != nil {
 			summary.Side = string(reason.Finding.Direction)
 			summary.Hops = reason.Finding.Hops
+			summary.MaxAmount = reason.Finding.MaxAmount
 			for _, step := range reason.Finding.Path {
 				summary.TxHashes = append(summary.TxHashes, step.TxHash)
 			}
