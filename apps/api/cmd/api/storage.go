@@ -225,6 +225,17 @@ func buildSanctionsScreeningService(clients *db.StorageClients) *service.Sanctio
 	)
 }
 
+func buildExposureService(clients *db.StorageClients, screening *service.SanctionsScreeningService) *service.ExposureService {
+	if clients == nil || clients.Postgres == nil {
+		return service.NewExposureService(repository.NewQueryBackedExposureGraphRepository(nil), screening)
+	}
+
+	return service.NewExposureService(
+		repository.NewQueryBackedExposureGraphRepository(db.NewExposureStoreFromClients(clients)),
+		screening,
+	)
+}
+
 func buildAlertRuleService(clients *db.StorageClients) *service.AlertRuleService {
 	if clients == nil {
 		return service.NewAlertRuleService(repository.NewInMemoryAlertRuleRepository())

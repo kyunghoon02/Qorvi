@@ -132,16 +132,9 @@ func (s *SanctionsScreeningService) ScreenAddresses(ctx context.Context, address
 		return ScreeningResponse{}, err
 	}
 
-	rows, err := s.repo.FindSanctionedAddresses(ctx, lookupKeys)
+	rowsByAddress, err := s.FindListedAddresses(ctx, lookupKeys)
 	if err != nil {
-		if errors.Is(err, db.ErrSanctionsListNotSynced) {
-			return ScreeningResponse{}, ErrScreeningUnavailable
-		}
 		return ScreeningResponse{}, err
-	}
-	rowsByAddress := make(map[string][]domain.SanctionedAddress, len(rows))
-	for _, row := range rows {
-		rowsByAddress[row.Address] = append(rowsByAddress[row.Address], row)
 	}
 
 	for index := range results {
@@ -160,6 +153,31 @@ func (s *SanctionsScreeningService) ScreenAddresses(ctx context.Context, address
 		List:    s.toScreeningListInfo(state),
 		Results: results,
 	}, nil
+}
+
+// FindListedAddresses returns the stored rows, active and removed, for
+// addresses that are already normalized, grouped by address. Addresses that
+// were never on the list are absent from the result.
+func (s *SanctionsScreeningService) FindListedAddresses(ctx context.Context, normalized []string) (map[string][]domain.SanctionedAddress, error) {
+	if s == nil || s.repo == nil {
+		return nil, ErrScreeningUnavailable
+	}
+	rowsByAddress := make(map[string][]domain.SanctionedAddress)
+	if len(normalized) == 0 {
+		return rowsByAddress, nil
+	}
+
+	rows, err := s.repo.FindSanctionedAddresses(ctx, normalized)
+	if err != nil {
+		if errors.Is(err, db.ErrSanctionsListNotSynced) {
+			return nil, ErrScreeningUnavailable
+		}
+		return nil, err
+	}
+	for _, row := range rows {
+		rowsByAddress[row.Address] = append(rowsByAddress[row.Address], row)
+	}
+	return rowsByAddress, nil
 }
 
 // validateScreeningAddress rejects input that cannot be an address. It also

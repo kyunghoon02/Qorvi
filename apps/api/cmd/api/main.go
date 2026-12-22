@@ -51,6 +51,7 @@ func main() {
 	shadowExits := buildShadowExitFeedService(clients)
 	firstConnections := buildFirstConnectionFeedService(clients)
 	screening := buildSanctionsScreeningService(clients)
+	exposure := buildExposureService(clients, screening)
 	alertRules := buildAlertRuleService(clients)
 	alertDelivery := buildAlertDeliveryService(clients)
 	watchlists := buildWatchlistService(clients)
@@ -74,6 +75,7 @@ func main() {
 		ShadowExits:         shadowExits,
 		FirstConnections:    firstConnections,
 		Screening:           screening,
+		Exposure:            exposure,
 		AlertRules:          alertRules,
 		AlertDelivery:       alertDelivery,
 		Watchlists:          watchlists,
