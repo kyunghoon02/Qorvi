@@ -23,7 +23,7 @@ const (
 	AddressFamilyOther AddressFamily = "other"
 )
 
-var evmAddressPattern = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
+var evmAddressPattern = regexp.MustCompile(`^0[xX][0-9a-fA-F]{40}$`)
 
 // NormalizeScreeningAddress returns the key an address is stored and looked up
 // by. EVM addresses are lowercased because their mixed-case form is only a
