@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/qorvi/qorvi/apps/api/internal/repository"
+	"github.com/qorvi/qorvi/packages/db"
 	"github.com/qorvi/qorvi/packages/domain"
 )
 
@@ -121,8 +122,9 @@ type ExposureResponse struct {
 // ExposureService traces how an address is connected to sanctioned addresses
 // through stored transfers.
 //
-// The rules of a trace live in domain.ExposureTrace. This service does the
-// reads the trace asks for, one round per hop, and shapes the result.
+// The rules of a trace live in domain.ExposureTrace, and the round of reads
+// per hop in domain.RunExposureTrace. This service validates the request and
+// shapes the result.
 type ExposureService struct {
 	graph     repository.ExposureGraphRepository
 	screening *SanctionsScreeningService
@@ -135,124 +137,124 @@ func NewExposureService(graph repository.ExposureGraphRepository, screening *San
 	return &ExposureService{graph: graph, screening: screening, Limits: domain.DefaultExposureLimits()}
 }
 
+// exposureTraced is a finished trace before it is shaped for a response.
+type exposureTraced struct {
+	list ScreeningListInfo
+	// direct is the screening result of the address itself, and directRows
+	// are the stored rows behind it.
+	direct     ScreeningResult
+	directRows []domain.SanctionedAddress
+	findings   []domain.ExposureFinding
+	coverage   []domain.ExposureCoverage
+	limits     domain.ExposureLimits
+}
+
 // TraceAddress screens the address itself and then looks for paths to
 // sanctioned addresses in the requested directions.
 func (s *ExposureService) TraceAddress(ctx context.Context, request ExposureRequest) (ExposureResponse, error) {
-	if s == nil || s.graph == nil {
-		return ExposureResponse{}, ErrExposureUnavailable
+	traced, err := s.trace(ctx, request)
+	if err != nil {
+		return ExposureResponse{}, err
 	}
-	if s.screening == nil {
-		return ExposureResponse{}, ErrScreeningUnavailable
+
+	response := ExposureResponse{
+		List:              traced.list,
+		Address:           traced.direct.Address,
+		NormalizedAddress: traced.direct.NormalizedAddress,
+		Chain:             string(domain.ChainEVM),
+		Direct:            ExposureDirect{Status: traced.direct.Status, Matches: traced.direct.Matches},
+		Status:            ExposureStatusNoneFound,
+		Findings:          make([]ExposureFinding, 0, len(traced.findings)),
+		Limits:            toExposureLimits(traced.limits),
+		Coverage:          make([]ExposureCoverage, 0, len(traced.coverage)),
+	}
+	for _, finding := range traced.findings {
+		converted := toExposureFinding(finding)
+		response.Findings = append(response.Findings, converted)
+		switch {
+		case converted.Status == ScreeningStatusListed:
+			response.Status = ExposureStatusExposed
+		case response.Status == ExposureStatusNoneFound:
+			response.Status = ExposureStatusExposedToDelisted
+		}
+	}
+	for _, coverage := range traced.coverage {
+		response.Coverage = append(response.Coverage, toExposureCoverage(coverage))
+	}
+	return response, nil
+}
+
+// trace validates the request, screens the address itself and runs one trace
+// per direction. The trace reads through domain.RunExposureTrace, the same
+// loop the risk scan worker uses.
+func (s *ExposureService) trace(ctx context.Context, request ExposureRequest) (exposureTraced, error) {
+	if s == nil || s.graph == nil {
+		return exposureTraced{}, ErrExposureUnavailable
+	}
+	if s.screening == nil || s.screening.repo == nil {
+		return exposureTraced{}, ErrScreeningUnavailable
 	}
 
 	directions, err := parseExposureDirections(request.Direction)
 	if err != nil {
-		return ExposureResponse{}, err
+		return exposureTraced{}, err
 	}
 	limits := s.Limits
 	if request.MaxHops != 0 {
 		if request.MaxHops < 1 || request.MaxHops > domain.MaxExposureHops {
-			return ExposureResponse{}, fmt.Errorf("%w: maxHops must be between 1 and %d", ErrScreeningInvalidRequest, domain.MaxExposureHops)
+			return exposureTraced{}, fmt.Errorf("%w: maxHops must be between 1 and %d", ErrScreeningInvalidRequest, domain.MaxExposureHops)
 		}
 		limits.MaxHops = request.MaxHops
 	}
 
 	// Screening validates the address, fails when no list is stored, and
 	// gives the direct result and the state of the list.
-	screened, err := s.screening.ScreenAddresses(ctx, []string{request.Address})
+	screened, rowsByAddress, err := s.screening.screen(ctx, []string{request.Address})
 	if err != nil {
-		return ExposureResponse{}, err
+		return exposureTraced{}, err
 	}
 	direct := screened.Results[0]
 	if direct.AddressFamily != string(domain.AddressFamilyEVM) {
-		return ExposureResponse{}, fmt.Errorf("%w: exposure tracing supports EVM addresses only", ErrScreeningInvalidRequest)
+		return exposureTraced{}, fmt.Errorf("%w: exposure tracing supports EVM addresses only", ErrScreeningInvalidRequest)
 	}
 
-	response := ExposureResponse{
-		List:              screened.List,
-		Address:           direct.Address,
-		NormalizedAddress: direct.NormalizedAddress,
-		Chain:             string(domain.ChainEVM),
-		Direct:            ExposureDirect{Status: direct.Status, Matches: direct.Matches},
-		Status:            ExposureStatusNoneFound,
-		Findings:          []ExposureFinding{},
-		Coverage:          make([]ExposureCoverage, 0, len(directions)),
+	traced := exposureTraced{
+		list:       screened.List,
+		direct:     direct,
+		directRows: rowsByAddress[direct.NormalizedAddress],
+		findings:   []domain.ExposureFinding{},
+		coverage:   make([]domain.ExposureCoverage, 0, len(directions)),
 	}
-
+	source := db.ExposureTraceSource{Graph: s.graph, Sanctions: s.screening.repo, Chain: domain.ChainEVM}
 	for _, direction := range directions {
-		trace, err := s.runTrace(ctx, direct.NormalizedAddress, direction, limits)
+		trace, err := domain.RunExposureTrace(ctx, source, direct.NormalizedAddress, direction, limits)
 		if err != nil {
-			return ExposureResponse{}, err
+			return exposureTraced{}, exposureReadError(err)
 		}
-		applied := trace.Limits()
-		response.Limits = ExposureLimits{
-			MaxHops:                applied.MaxHops,
-			MaxTransfersPerAddress: applied.MaxTransfersPerAddress,
-			MaxAddresses:           applied.MaxAddresses,
-		}
-		for _, finding := range trace.Findings() {
-			converted := toExposureFinding(finding)
-			response.Findings = append(response.Findings, converted)
-			switch {
-			case converted.Status == ScreeningStatusListed:
-				response.Status = ExposureStatusExposed
-			case response.Status == ExposureStatusNoneFound:
-				response.Status = ExposureStatusExposedToDelisted
-			}
-		}
-		response.Coverage = append(response.Coverage, toExposureCoverage(trace.Coverage()))
+		traced.limits = trace.Limits()
+		traced.findings = append(traced.findings, trace.Findings()...)
+		traced.coverage = append(traced.coverage, trace.Coverage())
 	}
-
-	return response, nil
-}
-
-// runTrace feeds one trace until it has nothing left to ask for. Each round
-// is three reads: the transfers of the frontier, then the sanctions list and
-// the entity types for the addresses at the other end of those transfers.
-func (s *ExposureService) runTrace(
-	ctx context.Context,
-	start string,
-	direction domain.ExposureDirection,
-	limits domain.ExposureLimits,
-) (*domain.ExposureTrace, error) {
-	trace := domain.NewExposureTrace(start, direction, limits)
-	// One more than the limit, so the trace can tell "at the limit" from
-	// "over it".
-	readLimit := trace.Limits().MaxTransfersPerAddress + 1
-
-	for {
-		frontier := trace.Frontier()
-		if len(frontier) == 0 {
-			return trace, nil
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-
-		transfers, err := s.graph.ReadExposureTransfers(ctx, domain.ChainEVM, direction, frontier, readLimit)
-		if err != nil {
-			return nil, exposureReadError(err)
-		}
-		counterparts := domain.TransferCounterparts(direction, transfers)
-
-		sanctioned, err := s.screening.FindListedAddresses(ctx, counterparts)
-		if err != nil {
-			return nil, err
-		}
-		entityTypes, err := s.graph.ReadAddressEntityTypes(ctx, domain.ChainEVM, counterparts)
-		if err != nil {
-			return nil, exposureReadError(err)
-		}
-
-		trace.Advance(domain.ExposureHop{Transfers: transfers, Sanctioned: sanctioned, EntityTypes: entityTypes})
-	}
+	return traced, nil
 }
 
 func exposureReadError(err error) error {
-	if errors.Is(err, repository.ErrExposureGraphUnavailable) {
+	switch {
+	case errors.Is(err, repository.ErrExposureGraphUnavailable):
 		return ErrExposureUnavailable
+	case errors.Is(err, db.ErrSanctionsListNotSynced):
+		return ErrScreeningUnavailable
+	default:
+		return err
 	}
-	return err
+}
+
+func toExposureLimits(limits domain.ExposureLimits) ExposureLimits {
+	return ExposureLimits{
+		MaxHops:                limits.MaxHops,
+		MaxTransfersPerAddress: limits.MaxTransfersPerAddress,
+		MaxAddresses:           limits.MaxAddresses,
+	}
 }
 
 func parseExposureDirections(raw string) ([]domain.ExposureDirection, error) {

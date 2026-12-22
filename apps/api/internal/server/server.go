@@ -83,6 +83,7 @@ type Server struct {
 	firstConnections   *service.FirstConnectionFeedService
 	screening          *service.SanctionsScreeningService
 	exposure           *service.ExposureService
+	risk               *service.SanctionsRiskService
 	alertRules         *service.AlertRuleService
 	alertDelivery      *service.AlertDeliveryService
 	watchlists         *service.WatchlistService
@@ -111,6 +112,7 @@ type Dependencies struct {
 	FirstConnections    *service.FirstConnectionFeedService
 	Screening           *service.SanctionsScreeningService
 	Exposure            *service.ExposureService
+	Risk                *service.SanctionsRiskService
 	AlertRules          *service.AlertRuleService
 	AlertDelivery       *service.AlertDeliveryService
 	Watchlists          *service.WatchlistService
@@ -223,6 +225,9 @@ func NewWithDependencies(deps Dependencies) *Server {
 			deps.Screening,
 		)
 	}
+	if deps.Risk == nil {
+		deps.Risk = service.NewSanctionsRiskService(deps.Exposure)
+	}
 	if deps.AlertRules == nil {
 		deps.AlertRules = service.NewAlertRuleService(repository.NewInMemoryAlertRuleRepository())
 	}
@@ -266,6 +271,7 @@ func NewWithDependencies(deps Dependencies) *Server {
 		firstConnections:   deps.FirstConnections,
 		screening:          deps.Screening,
 		exposure:           deps.Exposure,
+		risk:               deps.Risk,
 		alertRules:         deps.AlertRules,
 		alertDelivery:      deps.AlertDelivery,
 		watchlists:         deps.Watchlists,
@@ -299,6 +305,7 @@ func NewWithDependencies(deps Dependencies) *Server {
 	mux.HandleFunc("GET /v1/screening/addresses/{address}", s.handleScreenAddress)
 	mux.HandleFunc("POST /v1/screening/addresses", s.handleScreenAddresses)
 	mux.HandleFunc("GET /v1/exposure/addresses/{address}", s.handleTraceExposure)
+	mux.HandleFunc("GET /v1/risk/addresses/{address}", s.handleAssessSanctionsRisk)
 	mux.Handle("POST /v1/billing/checkout-sessions", auth.RequireClerkRole(deps.ClerkVerifier, apiAuthResponder{}, "user", "admin", "operator")(http.HandlerFunc(s.handleBillingCheckoutSession)))
 	mux.HandleFunc("POST /v1/webhooks/billing/stripe", s.handleStripeBillingWebhook)
 	mux.Handle("GET /v1/alerts", auth.RequireClerkRole(deps.ClerkVerifier, apiAuthResponder{}, "user", "admin", "operator")(http.HandlerFunc(s.handleAlertInbox)))
