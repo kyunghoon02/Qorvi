@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<!--
+  Hand-written sample in the shape of OFAC's SDN_ADVANCED.XML.
+  Every party, name and address below is made up for tests.
+-->
+<Sanctions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" Version="3" xmlns="https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/ADVANCED_XML">
+  <DateOfIssue CalendarTypeID="1">
+    <Year>2026</Year>
+    <Month>12</Month>
+    <Day>18</Day>
+  </DateOfIssue>
+  <ReferenceValueSets>
+    <FeatureTypeValues>
+      <FeatureType ID="25" FeatureTypeGroupID="1">Website</FeatureType>
+      <FeatureType ID="344" FeatureTypeGroupID="1">Digital Currency Address - XBT</FeatureType>
+      <FeatureType ID="345" FeatureTypeGroupID="1">Digital Currency Address - ETH</FeatureType>
+      <FeatureType ID="887" FeatureTypeGroupID="1">Digital Currency Address - USDT</FeatureType>
+    </FeatureTypeValues>
+    <NamePartTypeValues>
+      <NamePartType ID="1520">Last Name</NamePartType>
+      <NamePartType ID="1521">First Name</NamePartType>
+      <NamePartType ID="1525">Entity Name</NamePartType>
+    </NamePartTypeValues>
+    <PartySubTypeValues>
+      <PartySubType ID="3" PartyTypeID="2">Unknown</PartySubType>
+      <PartySubType ID="4" PartyTypeID="1">Unknown</PartySubType>
+    </PartySubTypeValues>
+    <PartyTypeValues>
+      <PartyType ID="1">Individual</PartyType>
+      <PartyType ID="2">Entity</PartyType>
+    </PartyTypeValues>
+    <SanctionsTypeValues>
+      <SanctionsType ID="1">Program</SanctionsType>
+      <SanctionsType ID="1705">Block</SanctionsType>
+    </SanctionsTypeValues>
+  </ReferenceValueSets>
+  <DistinctParties>
+    <DistinctParty FixedRef="1001">
+      <Comment />
+      <Profile ID="1001" PartySubTypeID="4">
+        <Identity ID="5001" FixedRef="1001" Primary="true" False="false">
+          <Alias FixedRef="1001" AliasTypeID="1403" Primary="true" LowQuality="false">
+            <DocumentedName ID="7001" FixedRef="1001" DocNameStatusID="1">
+              <DocumentedNamePart>
+                <NamePartValue NamePartGroupID="9001" ScriptID="215" ScriptStatusID="1" Acronym="false">SAMPLE</NamePartValue>
+              </DocumentedNamePart>
+              <DocumentedNamePart>
+                <NamePartValue NamePartGroupID="9002" ScriptID="215" ScriptStatusID="1" Acronym="false">Alex</NamePartValue>
+              </DocumentedNamePart>
+            </DocumentedName>
+          </Alias>
+          <Alias FixedRef="1001" AliasTypeID="1400" Primary="false" LowQuality="true">
+            <DocumentedName ID="7002" FixedRef="1001" DocNameStatusID="2">
+              <DocumentedNamePart>
+                <NamePartValue NamePartGroupID="9003" ScriptID="215" ScriptStatusID="1" Acronym="false">Example Alias</NamePartValue>
+              </DocumentedNamePart>
+            </DocumentedName>
+          </Alias>
+          <NamePartGroups>
+            <MasterNamePartGroup>
+              <NamePartGroup ID="9001" NamePartTypeID="1520" />
+            </MasterNamePartGroup>
+            <MasterNamePartGroup>
+              <NamePartGroup ID="9002" NamePartTypeID="1521" />
+            </MasterNamePartGroup>
+            <MasterNamePartGroup>
+              <NamePartGroup ID="9003" NamePartTypeID="1521" />
+            </MasterNamePartGroup>
+          </NamePartGroups>
+        </Identity>
+        <Feature ID="8001" FeatureTypeID="25">
+          <FeatureVersion ID="8101" ReliabilityID="1">
+            <Comment />
+            <VersionDetail DetailTypeID="1432">example.invalid</VersionDetail>
+          </FeatureVersion>
+          <IdentityReference IdentityID="5001" IdentityFeatureLinkTypeID="1" />
+        </Feature>
+        <Feature ID="8002" FeatureTypeID="345">
+          <FeatureVersion ID="8102" ReliabilityID="1">
+            <Comment />
+            <VersionDetail DetailTypeID="1432">0x00000000000000000000000000000000000000Aa</VersionDetail>
+          </FeatureVersion>
+          <IdentityReference IdentityID="5001" IdentityFeatureLinkTypeID="1" />
+        </Feature>
+        <Feature ID="8003" FeatureTypeID="345">
+          <FeatureVersion ID="8103" ReliabilityID="1">
+            <Comment />
+            <VersionDetail DetailTypeID="1432">0x00000000000000000000000000000000000000bb</VersionDetail>
+          </FeatureVersion>
+          <IdentityReference IdentityID="5001" IdentityFeatureLinkTypeID="1" />
+        </Feature>
+        <Feature ID="8004" FeatureTypeID="344">
+          <FeatureVersion ID="8104" ReliabilityID="1">
+            <Comment />
+            <VersionDetail DetailTypeID="1432">1SampleBitcoinAddressForTestsOnlyXXXX</VersionDetail>
+          </FeatureVersion>
+          <IdentityReference IdentityID="5001" IdentityFeatureLinkTypeID="1" />
+        </Feature>
+      </Profile>
+    </DistinctParty>
+    <DistinctParty FixedRef="1002">
+      <Comment />
+      <Profile ID="1002" PartySubTypeID="3">
+        <Identity ID="5002" FixedRef="1002" Primary="true" False="false">
+          <Alias FixedRef="1002" AliasTypeID="1403" Primary="true" LowQuality="false">
+            <DocumentedName ID="7003" FixedRef="1002" DocNameStatusID="1">
+              <DocumentedNamePart>
+                <NamePartValue NamePartGroupID="9004" ScriptID="215" ScriptStatusID="1" Acronym="false">EXAMPLE EXCHANGE LLC</NamePartValue>
+              </DocumentedNamePart>
+            </DocumentedName>
+          </Alias>
+          <NamePartGroups>
+            <MasterNamePartGroup>
+              <NamePartGroup ID="9004" NamePartTypeID="1525" />
+            </MasterNamePartGroup>
+          </NamePartGroups>
+        </Identity>
+        <Feature ID="8005" FeatureTypeID="887">
+          <FeatureVersion ID="8105" ReliabilityID="1">
+            <Comment />
+            <VersionDetail DetailTypeID="1432">TSampleTronAddressForTestsOnlyXXXXX</VersionDetail>
+          </FeatureVersion>
+          <IdentityReference IdentityID="5002" IdentityFeatureLinkTypeID="1" />
+        </Feature>
+        <Feature ID="8006" FeatureTypeID="887">
+          <FeatureVersion ID="8106" ReliabilityID="1">
+            <Comment />
+            <VersionDetail DetailTypeID="1432">0x00000000000000000000000000000000000000CC</VersionDetail>
+          </FeatureVersion>
+          <IdentityReference IdentityID="5002" IdentityFeatureLinkTypeID="1" />
+        </Feature>
+        <Feature ID="8007" FeatureTypeID="345">
+          <FeatureVersion ID="8107" ReliabilityID="1">
+            <Comment />
+            <VersionDetail DetailTypeID="1432">0x00000000000000000000000000000000000000AA</VersionDetail>
+          </FeatureVersion>
+          <IdentityReference IdentityID="5002" IdentityFeatureLinkTypeID="1" />
+        </Feature>
+      </Profile>
+    </DistinctParty>
+    <DistinctParty FixedRef="1003">
+      <Comment />
+      <Profile ID="1003" PartySubTypeID="3">
+        <Identity ID="5003" FixedRef="1003" Primary="true" False="false">
+          <Alias FixedRef="1003" AliasTypeID="1403" Primary="true" LowQuality="false">
+            <DocumentedName ID="7004" FixedRef="1003" DocNameStatusID="1">
+              <DocumentedNamePart>
+                <NamePartValue NamePartGroupID="9005" ScriptID="215" ScriptStatusID="1" Acronym="false">PARTY WITHOUT ADDRESSES</NamePartValue>
+              </DocumentedNamePart>
+            </DocumentedName>
+          </Alias>
+          <NamePartGroups>
+            <MasterNamePartGroup>
+              <NamePartGroup ID="9005" NamePartTypeID="1525" />
+            </MasterNamePartGroup>
+          </NamePartGroups>
+        </Identity>
+        <Feature ID="8008" FeatureTypeID="25">
+          <FeatureVersion ID="8108" ReliabilityID="1">
+            <Comment />
+            <VersionDetail DetailTypeID="1432">no-addresses.invalid</VersionDetail>
+          </FeatureVersion>
+          <IdentityReference IdentityID="5003" IdentityFeatureLinkTypeID="1" />
+        </Feature>
+      </Profile>
+    </DistinctParty>
+  </DistinctParties>
+  <SanctionsEntries>
+    <SanctionsEntry ID="1001" ProfileID="1001" ListID="1550">
+      <EntryEvent ID="1001" EntryEventTypeID="1" LegalBasisID="1822">
+        <Comment />
+        <Date CalendarTypeID="1">
+          <Year>2024</Year>
+          <Month>3</Month>
+          <Day>5</Day>
+        </Date>
+      </EntryEvent>
+      <EntryEvent ID="2001" EntryEventTypeID="1" LegalBasisID="1822">
+        <Comment />
+        <Date CalendarTypeID="1">
+          <Year>2022</Year>
+          <Month>11</Month>
+          <Day>8</Day>
+        </Date>
+      </EntryEvent>
+      <SanctionsMeasure ID="3001" SanctionsTypeID="1705">
+        <DatePeriod CalendarTypeID="1" YearFixed="true" MonthFixed="true" DayFixed="true" />
+      </SanctionsMeasure>
+      <SanctionsMeasure ID="3002" SanctionsTypeID="1">
+        <Comment>DPRK3</Comment>
+        <DatePeriod CalendarTypeID="1" YearFixed="true" MonthFixed="true" DayFixed="true" />
+      </SanctionsMeasure>
+      <SanctionsMeasure ID="3003" SanctionsTypeID="1">
+        <Comment>CYBER2</Comment>
+        <DatePeriod CalendarTypeID="1" YearFixed="true" MonthFixed="true" DayFixed="true" />
+      </SanctionsMeasure>
+    </SanctionsEntry>
+    <SanctionsEntry ID="1002" ProfileID="1002" ListID="1550">
+      <EntryEvent ID="1002" EntryEventTypeID="1" LegalBasisID="1822">
+        <Comment />
+        <Date CalendarTypeID="1">
+          <Year>2025</Year>
+          <Month>7</Month>
+          <Day>1</Day>
+        </Date>
+      </EntryEvent>
+      <SanctionsMeasure ID="3004" SanctionsTypeID="1">
+        <Comment>RUSSIA-EO14024</Comment>
+        <DatePeriod CalendarTypeID="1" YearFixed="true" MonthFixed="true" DayFixed="true" />
+      </SanctionsMeasure>
+    </SanctionsEntry>
+    <SanctionsEntry ID="1003" ProfileID="1003" ListID="1550">
+      <EntryEvent ID="1003" EntryEventTypeID="1" LegalBasisID="1822">
+        <Comment />
+        <Date CalendarTypeID="1">
+          <Year>2020</Year>
+          <Month>1</Month>
+          <Day>2</Day>
+        </Date>
+      </EntryEvent>
+      <SanctionsMeasure ID="3005" SanctionsTypeID="1">
+        <Comment>SDGT</Comment>
+        <DatePeriod CalendarTypeID="1" YearFixed="true" MonthFixed="true" DayFixed="true" />
+      </SanctionsMeasure>
+    </SanctionsEntry>
+  </SanctionsEntries>
+</Sanctions>
