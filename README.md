@@ -2,9 +2,10 @@
 
 [![go](https://github.com/kyunghoon02/Qorvi/actions/workflows/go.yml/badge.svg)](https://github.com/kyunghoon02/Qorvi/actions/workflows/go.yml)
 
-A Go backend that tells how close an Ethereum address is to the OFAC sanctions
-list, and shows the evidence: the list entry, the transfers that connect the
-two, and the rule that set the level.
+A Go backend for two anti-money-laundering (AML) checks on Ethereum addresses:
+screening against the OFAC sanctions list, and tracing the transfers that
+connect an address to a listed one. Every answer shows its evidence: the list
+entry, the transfers, and the rule that set the level.
 
 Go 1.24 · `net/http` · PostgreSQL (`pgx`) · GitHub Actions
 
@@ -144,8 +145,9 @@ Settings are read from the environment; `packages/config/env.go` lists them.
 
 A personal project, not a compliance tool. It uses one list (OFAC SDN), its own
 rules and thresholds, and the Ethereum transfers stored for indexed wallets. It
-does not do travel rule messaging or suspicious transaction reports. Each
-design note ends with its limits.
+covers sanctions screening and exposure tracing only: no customer checks, no
+monitoring of behaviour patterns, no travel rule messaging and no suspicious
+transaction reports. Each design note ends with its limits.
 
 The repository also holds earlier work that the sanctions flow builds on or
 sits beside: wallet indexing, watchlists and alert delivery, a
