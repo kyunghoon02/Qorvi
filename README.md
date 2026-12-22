@@ -47,7 +47,9 @@ A risk assessment looks like this (shortened):
     }
   ],
   "incomplete": false,
-  "coverage": [{ "direction": "inbound", "hopsSearched": 3, "addressesVisited": 18, "transfersExamined": 19, "truncated": false }]
+  "coverage": [
+    { "direction": "inbound", "hopsSearched": 3, "addressesVisited": 18, "transfersExamined": 19, "truncated": false }
+  ]
 }
 ```
 
