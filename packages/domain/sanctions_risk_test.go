@@ -31,6 +31,12 @@ func riskFinding(direction ExposureDirection, sanctioned string, hops int, touch
 	return ExposureFinding{Direction: direction, Address: sanctioned, Hops: hops, Path: path, Matches: []SanctionedAddress{row}}
 }
 
+// withMaxAmount gives a finding the amount a trace would have computed.
+func withMaxAmount(finding ExposureFinding, tokenAddress string, tokenSymbol string, amount string) ExposureFinding {
+	finding.MaxAmount = &ExposureTokenAmount{TokenAddress: tokenAddress, TokenSymbol: tokenSymbol, Amount: amount}
+	return finding
+}
+
 func TestAssessSanctionsRiskRuleTable(t *testing.T) {
 	t.Parallel()
 
@@ -118,6 +124,63 @@ func TestAssessSanctionsRiskRuleTable(t *testing.T) {
 			wantRules: []SanctionsRiskRule{SanctionsRiskRulePathToDelisted},
 		},
 		{
+			name: "a small amount in, straight from a listed address after the listing",
+			findings: []ExposureFinding{
+				withMaxAmount(riskFinding(ExposureDirectionInbound, "s", 1, 150, riskRow("s", &listedOn, false)), "", "ETH", "0.1"),
+			},
+			wantLevel: SanctionsRiskLow,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleSmallInbound},
+		},
+		{
+			name: "a small amount in over two hops",
+			findings: []ExposureFinding{
+				withMaxAmount(riskFinding(ExposureDirectionInbound, "s", 2, 150, riskRow("s", &listedOn, false)), "", "ETH", "0.05"),
+			},
+			wantLevel: SanctionsRiskLow,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleSmallInbound},
+		},
+		{
+			name: "an amount in above the small amount keeps the direct transfer rule",
+			findings: []ExposureFinding{
+				withMaxAmount(riskFinding(ExposureDirectionInbound, "s", 1, 150, riskRow("s", &listedOn, false)), "", "ETH", "0.21"),
+			},
+			wantLevel: SanctionsRiskHigh,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleDirectTransfer},
+		},
+		{
+			name: "a small amount out is the address's own act and stays high",
+			findings: []ExposureFinding{
+				withMaxAmount(riskFinding(ExposureDirectionOutbound, "s", 1, 150, riskRow("s", &listedOn, false)), "", "ETH", "0.001"),
+			},
+			wantLevel: SanctionsRiskHigh,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleDirectTransfer},
+		},
+		{
+			name: "a small amount of a token without a small amount keeps the rule",
+			findings: []ExposureFinding{
+				withMaxAmount(riskFinding(ExposureDirectionInbound, "s", 1, 150, riskRow("s", &listedOn, false)), "0x00000000000000000000000000000000000000aa", "USDT", "1"),
+			},
+			wantLevel: SanctionsRiskHigh,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleDirectTransfer},
+		},
+		{
+			name: "a small amount in from a delisted address is still a path to a delisted address",
+			findings: []ExposureFinding{
+				withMaxAmount(riskFinding(ExposureDirectionInbound, "s", 1, 150, riskRow("s", &listedOn, true)), "", "ETH", "0.1"),
+			},
+			wantLevel: SanctionsRiskLow,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRulePathToDelisted},
+		},
+		{
+			name: "a small amount in from one address does not lower a path to another",
+			findings: []ExposureFinding{
+				withMaxAmount(riskFinding(ExposureDirectionInbound, "dust", 1, 150, riskRow("dust", &listedOn, false)), "", "ETH", "0.1"),
+				withMaxAmount(riskFinding(ExposureDirectionInbound, "mid", 2, 150, riskRow("mid", &listedOn, false)), "", "ETH", "40"),
+			},
+			wantLevel: SanctionsRiskMedium,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleTwoHops, SanctionsRiskRuleSmallInbound},
+		},
+		{
 			name: "the highest rule sets the level and comes first",
 			findings: []ExposureFinding{
 				riskFinding(ExposureDirectionInbound, "far", 3, 150, riskRow("far", &listedOn, false)),
@@ -179,6 +242,7 @@ func TestSanctionsRiskRuleTableCoversEveryRule(t *testing.T) {
 		SanctionsRiskRuleTwoHops,
 		SanctionsRiskRuleThreeOrMoreHops,
 		SanctionsRiskRulePathToDelisted,
+		SanctionsRiskRuleSmallInbound,
 	}
 	if len(SanctionsRiskRuleLevels) != len(rules) {
 		t.Fatalf("the table has %d rows, want %d", len(SanctionsRiskRuleLevels), len(rules))
@@ -190,6 +254,44 @@ func TestSanctionsRiskRuleTableCoversEveryRule(t *testing.T) {
 		}
 		if _, alertable := level.AlertSeverity(); !alertable {
 			t.Fatalf("rule %q has level %q, which never alerts", rule, level)
+		}
+	}
+}
+
+func TestIsSmallSanctionsRiskAmount(t *testing.T) {
+	t.Parallel()
+
+	const usdc = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+	tests := []struct {
+		name   string
+		amount *ExposureTokenAmount
+		want   bool
+	}{
+		{name: "unknown amount", amount: nil, want: false},
+		{name: "below", amount: &ExposureTokenAmount{TokenSymbol: "ETH", Amount: "0.1"}, want: true},
+		{name: "at the small amount", amount: &ExposureTokenAmount{TokenSymbol: "ETH", Amount: "0.2"}, want: true},
+		{name: "just above", amount: &ExposureTokenAmount{TokenSymbol: "ETH", Amount: "0.200000000000000001"}, want: false},
+		{name: "nothing at all", amount: &ExposureTokenAmount{TokenSymbol: "eth", Amount: "0"}, want: true},
+		{name: "stablecoin by contract", amount: &ExposureTokenAmount{TokenAddress: usdc, TokenSymbol: "USDC", Amount: "1000"}, want: true},
+		{name: "stablecoin above", amount: &ExposureTokenAmount{TokenAddress: usdc, TokenSymbol: "USDC", Amount: "1000.01"}, want: false},
+		{name: "contract address in mixed case", amount: &ExposureTokenAmount{TokenAddress: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", TokenSymbol: "USDC", Amount: "5"}, want: true},
+		{name: "a token that only shares the symbol", amount: &ExposureTokenAmount{TokenAddress: "0x00000000000000000000000000000000000000aa", TokenSymbol: "USDC", Amount: "5"}, want: false},
+		{name: "a token named like the native asset", amount: &ExposureTokenAmount{TokenAddress: "0x00000000000000000000000000000000000000bb", TokenSymbol: "ETH", Amount: "0.1"}, want: false},
+		{name: "another native asset", amount: &ExposureTokenAmount{TokenSymbol: "MATIC", Amount: "0.1"}, want: false},
+		{name: "not a number", amount: &ExposureTokenAmount{TokenSymbol: "ETH", Amount: "a little"}, want: false},
+	}
+	for _, test := range tests {
+		if got := IsSmallSanctionsRiskAmount(test.amount); got != test.want {
+			t.Errorf("%s: small = %v, want %v", test.name, got, test.want)
+		}
+	}
+
+	for key, limit := range SanctionsRiskSmallAmounts {
+		if _, ok := parseExposureAmount(limit); !ok {
+			t.Errorf("the small amount for %q is %q, not a number", key, limit)
+		}
+		if key != exposureTokenKey(key, "") && key != "native:ETH" {
+			t.Errorf("%q is not a token key: contract addresses are lowercase", key)
 		}
 	}
 }
@@ -231,6 +333,7 @@ func TestSanctionsRiskAssessmentSummary(t *testing.T) {
 		Hops:      2,
 		Path:      []Transfer{transfer("s", "a", 150), transfer("a", "subject", 160)},
 		Matches:   []SanctionedAddress{riskRow("s", &listedOn, false), second, riskRow("s", &listedOn, false)},
+		MaxAmount: &ExposureTokenAmount{TokenSymbol: "ETH", Amount: "3.5"},
 	}
 
 	summary := AssessSanctionsRisk("subject", []SanctionedAddress{riskRow("subject", &listedOn, false)}, []ExposureFinding{finding}, nil).Summary()
@@ -242,7 +345,8 @@ func TestSanctionsRiskAssessmentSummary(t *testing.T) {
 		{
 			Rule: SanctionsRiskRuleTwoHops, Level: SanctionsRiskMedium, Side: "inbound", Hops: 2,
 			SanctionedAddress: "s", EntityNames: []string{"Another Entity", "Entity s"},
-			TxHashes: []string{"0xs-a-150", "0xa-subject-160"},
+			TxHashes:  []string{"0xs-a-150", "0xa-subject-160"},
+			MaxAmount: &ExposureTokenAmount{TokenSymbol: "ETH", Amount: "3.5"},
 		},
 	}
 	if !reflect.DeepEqual(summary, want) {

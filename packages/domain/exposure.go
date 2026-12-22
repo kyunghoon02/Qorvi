@@ -109,6 +109,11 @@ type ExposureFinding struct {
 	// Path lists the transfers in the order the value moved.
 	Path    []Transfer
 	Matches []SanctionedAddress
+	// MaxAmount is the most value that can have moved between the sanctioned
+	// address and the traced address over the transfers the trace followed,
+	// by whatever route. It is nil when that cannot be said; see
+	// exposureMaxFlow.
+	MaxAmount *ExposureTokenAmount
 }
 
 // Active reports whether the address is on the current publication.
@@ -219,6 +224,10 @@ type ExposureTrace struct {
 	round    int
 	nodes    map[string]*exposureNode
 	frontier []string
+	// followed is every transfer the trace accepted while expanding an
+	// address, once each. It is the graph the amounts are computed over.
+	followed     []Transfer
+	followedSeen map[exposureTransferKey]struct{}
 
 	findings map[string]ExposureFinding
 	coverage ExposureCoverage
@@ -247,11 +256,13 @@ func NewExposureTrace(start string, direction ExposureDirection, limits Exposure
 		limits:    limits.normalized(),
 		nodes:     map[string]*exposureNode{start: {}},
 		frontier:  []string{start},
-		findings:  map[string]ExposureFinding{},
-		coverage:  ExposureCoverage{Direction: direction},
-		stopped:   map[string]string{},
-		skipped:   map[string]struct{}{},
-		reasons:   map[string]struct{}{},
+
+		followedSeen: map[exposureTransferKey]struct{}{},
+		findings:     map[string]ExposureFinding{},
+		coverage:     ExposureCoverage{Direction: direction},
+		stopped:      map[string]string{},
+		skipped:      map[string]struct{}{},
+		reasons:      map[string]struct{}{},
 	}
 }
 
@@ -307,6 +318,7 @@ func (t *ExposureTrace) Advance(hop ExposureHop) {
 			transfers = transfers[:t.limits.MaxTransfersPerAddress]
 			t.reasons[ExposureTruncatedStartTransferLimit] = struct{}{}
 		}
+		t.follow(transfers)
 
 		for _, transfer := range transfers {
 			_, far := transferEnds(t.direction, transfer)
@@ -362,9 +374,21 @@ func (t *ExposureTrace) Advance(hop ExposureHop) {
 }
 
 // Findings returns the paths found so far, nearest first.
+//
+// Each finding carries the most value that can have moved between its
+// sanctioned address and the start address. A trace that a limit cut short
+// has not read every transfer on the way, so it reports no amounts: a number
+// computed from part of the transfers could be too low.
 func (t *ExposureTrace) Findings() []ExposureFinding {
 	findings := make([]ExposureFinding, 0, len(t.findings))
 	for _, finding := range t.findings {
+		if len(t.reasons) == 0 {
+			source, sink := finding.Address, t.start
+			if t.direction == ExposureDirectionOutbound {
+				source, sink = t.start, finding.Address
+			}
+			finding.MaxAmount = exposureMaxFlow(t.followed, source, sink)
+		}
 		findings = append(findings, finding)
 	}
 	sort.Slice(findings, func(i, j int) bool {
@@ -409,10 +433,7 @@ func (t *ExposureTrace) Coverage() ExposureCoverage {
 // address, without duplicates, ordered so that the transfers closest in time
 // to the bound come first.
 func (t *ExposureTrace) groupByNearEnd(transfers []Transfer, current map[string]exposureNode) map[string][]Transfer {
-	type transferKey struct {
-		txHash, from, to, token, amount string
-	}
-	seen := make(map[transferKey]struct{}, len(transfers))
+	seen := make(map[exposureTransferKey]struct{}, len(transfers))
 	grouped := make(map[string][]Transfer, len(current))
 
 	for _, transfer := range transfers {
@@ -421,7 +442,7 @@ func (t *ExposureTrace) groupByNearEnd(transfers []Transfer, current map[string]
 		if !expanding || !t.withinBound(transfer.ObservedAt, node.bound) {
 			continue
 		}
-		key := transferKey{transfer.TxHash, transfer.From, transfer.To, transfer.TokenAddress, transfer.Amount}
+		key := newExposureTransferKey(transfer)
 		if _, duplicate := seen[key]; duplicate {
 			continue
 		}
@@ -448,6 +469,20 @@ func (t *ExposureTrace) groupByNearEnd(transfers []Transfer, current map[string]
 		})
 	}
 	return grouped
+}
+
+// follow remembers the transfers of an expanded address. An address can be
+// expanded again when a later round finds a wider time bound for it, and the
+// second read repeats the first, so each transfer is kept once.
+func (t *ExposureTrace) follow(transfers []Transfer) {
+	for _, transfer := range transfers {
+		key := newExposureTransferKey(transfer)
+		if _, known := t.followedSeen[key]; known {
+			continue
+		}
+		t.followedSeen[key] = struct{}{}
+		t.followed = append(t.followed, transfer)
+	}
 }
 
 // withinBound reports whether a transfer at observedAt can continue a path
@@ -485,6 +520,16 @@ func (t *ExposureTrace) flowOrder(walked []Transfer) []Transfer {
 		ordered[len(walked)-1-index] = transfer
 	}
 	return ordered
+}
+
+// exposureTransferKey tells one transfer from another. The same transfer is
+// stored once for each of its two wallets, so the store can return it twice.
+type exposureTransferKey struct {
+	txHash, from, to, token, amount string
+}
+
+func newExposureTransferKey(transfer Transfer) exposureTransferKey {
+	return exposureTransferKey{transfer.TxHash, transfer.From, transfer.To, transfer.TokenAddress, transfer.Amount}
 }
 
 // transferEnds returns the end of a transfer that is nearer to the start
