@@ -72,6 +72,11 @@ GET /v1/exposure/addresses/{address}?maxHops=3&direction=both
   follow addresses with more transfers than the per-address limit.
 - Every finding carries the transfers that make up the path (hash, time,
   amount, token).
+- A finding also states the most value that can have moved between the listed
+  address and the traced one over the transfers the trace followed. One path
+  carries no more than its smallest transfer, and several paths add up, so the
+  number is the maximum flow of the transfer graph. It is left out when the
+  trace was cut short or the route changes token.
 - The response also reports how far the trace looked: addresses visited, where
   it stopped, and whether a limit cut it short. `none_found` means no path was
   found in the stored transfers within those limits, not that the address is
@@ -95,6 +100,10 @@ GET /v1/risk/addresses/{address}?maxHops=3&direction=both
   summed score; every level names the rule behind it.
 - Each reason carries its evidence: the sanctioned address, the list entry, and
   the transfers of the path.
+- What a listed address sent in counts as `low` when no more than a small
+  amount can have arrived (0.2 ETH, or 1,000 USDT or USDC), so an address is
+  not marked `high` for being sent dust. The reason stays, only the level
+  drops. Sending to a listed address is never lowered this way.
 - `incomplete` is set when a limit cut the trace short, so the level may be
   lower than it should be.
 - The `sanctions-risk-scan` worker assesses the addresses on watchlists, stores

@@ -50,6 +50,7 @@ sequenceDiagram
 | --- | --- | --- |
 | 도메인 | `packages/domain/exposure.go` | 추적 규칙: 시간 순서, 멈추는 조건, 한도 |
 | 도메인 | `packages/domain/exposure_run.go` | 홉마다 읽고 규칙에 넘기는 루프 |
+| 도메인 | `packages/domain/exposure_flow.go` | 찾은 경로마다 올 수 있었던 금액의 최댓값 계산 |
 | 저장 | `packages/db/exposure.go`, 마이그레이션 `0030` | 주소들의 거래와 엔티티 종류 조회 |
 | 저장 | `packages/db/sanctions_risk.go` | 위 조회와 제재 목록 조회를 `ExposureSource`로 묶기 |
 | API | `apps/api/internal/{server,service,repository}` | 입력 검증, 응답 |
@@ -112,42 +113,86 @@ B → X  60일        결과: S → A → B → X (3홉)
 
 한도에 걸리면 `truncated`가 `true`가 되고 이유가 `truncationReasons`에 들어간다. 잘린 `none_found`는 요청한 만큼 본 결과가 아니다.
 
+### 얼마까지 올 수 있었는가
+
+경로는 이어져 있다는 것만 말한다. 0.1 ETH가 지나간 경로와 1,000 ETH가 지나간 경로가 똑같이 보인다. 그래서 찾은 제재 주소마다 금액을 하나 붙인다(`maxAmount`). 뜻은 이렇다.
+
+> 추적이 따라간 거래들로, 제재 주소에서 이 주소까지 옮겨질 수 있었던 금액의 최댓값
+
+`outbound`에서는 방향이 반대다. 이 주소에서 제재 주소까지 갈 수 있었던 금액이다.
+
+**실제로 온 금액이 아니라 상한이다.** 주소 안에서 돈은 섞인다. 어떤 주소가 제재 주소에서 10을 받고 다른 곳에서 90을 받은 뒤 5를 보냈다면, 그 5가 어느 쪽 돈인지는 정할 수 없다. 정할 수 있는 것은 제재 주소의 돈이 많아야 얼마인지다.
+
+**경로가 하나면 가장 작은 거래가 상한이다.** 제재 주소가 A에 50을 보내고 A가 이 주소에 0.05를 보냈다면, 제재 주소에서 이 주소로 온 것은 0.05를 넘을 수 없다.
+
+**경로가 여럿이면 더한다. 다만 같은 거래를 두 번 세지 않는다.**
+
+```mermaid
+flowchart LR
+    S[제재 주소] -->|0.1| X[이 주소]
+    S -->|40| A[A]
+    A -->|30| X
+```
+
+직접 온 0.1에 A를 거쳐 온 30을 더해 30.1이다. A가 받은 것은 40이지만 보낸 것이 30이라 30까지다. 경로들이 거래 하나를 같이 지나면 그 거래의 금액이 전체의 상한이 된다. 이 조건들을 한꺼번에 지키는 값을 그래프 이론에서 최대 유량(maximum flow)이라고 부른다. 거래를 간선으로, 금액을 간선의 용량으로 놓고 Edmonds–Karp 방식으로 구한다. 아직 여유가 있는 가장 짧은 길을 찾아 그 길에서 가장 작은 거래만큼 보내고, 여유 있는 길이 없을 때까지 되풀이한다.
+
+보고하는 `path`는 제재 주소마다 가장 짧은 경로 하나지만, 금액은 추적이 따라간 거래 전부로 계산한다. 가장 짧은 경로의 금액만 보면 위 그림에서 0.1이 나온다. 큰 금액을 돌려 보내면서 작은 금액을 직접 보내 가릴 수 있게 된다.
+
+금액을 말할 수 없으면 `maxAmount`를 뺀다. 0이나 추정값을 넣지 않는다.
+
+| 경우 | 이유 |
+| --- | --- |
+| 추적이 한도에 잘렸다 | 못 본 거래가 있으면 상한이라고 할 수 없다 |
+| 제재 주소에서 이 주소로 가는 길에 금액이나 토큰을 읽을 수 없는 거래가 있다 | NFT 전송에는 금액이 없다 |
+| 그 길의 거래가 두 가지 이상의 토큰이다 | 주소 안에서 토큰이 바뀔 수 있고, 가격 데이터가 없어 서로 다른 토큰의 금액은 비교할 수 없다 |
+
+세부 규칙은 다음과 같다.
+
+- 토큰은 컨트랙트 주소로 구분한다. 같은 심볼의 토큰은 누구나 발행할 수 있다. 컨트랙트가 없는 ETH는 심볼로 구분한다.
+- 같은 거래가 양쪽 지갑에 한 번씩 저장돼 있거나 한 주소를 두 번 읽어도 한 번만 센다.
+- 제재 주소에서 이 주소로 가는 길에 있지 않은 거래는 계산에 넣지 않는다. 그런 거래의 금액을 읽을 수 없어도 결과에 영향이 없다.
+- 금액은 부동소수점이 아니라 분수(`big.Rat`)로 더한다. 0.1과 0.2를 더하면 0.3이다.
+- 시간 규칙에서 빠진 거래는 추적이 읽지 않으므로 계산에도 없다. 다만 유량 계산 자체는 거래의 순서를 다시 따지지 않는다. 이 때문에 값이 틀린다면 커지는 쪽으로만 틀린다.
+
+이 값은 [위험 평가](sanctions-risk.md#소액-유입)에서 소액 유입의 등급을 낮추는 데 쓴다.
+
 ## API
 
 ```
 GET /v1/exposure/addresses/{address}?maxHops=3&direction=both
 ```
 
-`direction`은 `inbound`, `outbound`, `both`(기본)다. 아래는 [측정](#측정)에 쓴 합성 데이터에서 나온 응답을 줄인 것이다. 당사자와 주소는 지어낸 값이다.
+`direction`은 `inbound`, `outbound`, `both`(기본)다. 아래는 [위험 평가의 측정](sanctions-risk.md#측정)에 쓴 합성 데이터에서 나온 응답을 줄인 것이다. 당사자와 주소는 지어낸 값이다.
 
 ```json
 {
-  "list": { "source": "ofac_sdn", "publishedOn": "2026-12-22", "activeAddresses": 137, "stale": false },
-  "address": "0x…2eb1",
-  "normalizedAddress": "0x…2eb1",
+  "list": { "source": "ofac_sdn", "publishedOn": "2026-12-18", "activeAddresses": 137, "stale": true },
+  "address": "0x…dfc0",
+  "normalizedAddress": "0x…dfc0",
   "chain": "evm",
   "direct": { "status": "not_listed", "matches": [] },
   "status": "exposed",
   "findings": [
     {
-      "direction": "outbound",
+      "direction": "inbound",
       "hops": 3,
-      "sanctionedAddress": "0x…000d",
+      "sanctionedAddress": "0x…2399",
       "status": "listed",
       "afterListing": true,
-      "matches": [{ "entityName": "Synthetic Party 0", "programs": ["SYNTHETIC"], "listedOn": "2025-06-01", "active": true }],
+      "matches": [{ "entityName": "Party 12", "programs": ["CYBER2"], "listedOn": "2024-03-05", "active": true }],
+      "maxAmount": { "amount": "0.2965", "tokenSymbol": "ETH" },
       "path": [
-        { "from": "0x…2eb1", "to": "0x…8d37", "txHash": "0x07bc…", "observedAt": "2026-05-14T18:13:03Z", "amount": "2715", "tokenSymbol": "USDT" },
-        { "from": "0x…8d37", "to": "0x…fb88", "txHash": "0x7fc3…", "observedAt": "2026-07-13T18:21:05Z", "amount": "1969", "tokenSymbol": "USDT" },
-        { "from": "0x…fb88", "to": "0x…000d", "txHash": "0x6c00…", "observedAt": "2026-11-22T08:47:28Z", "amount": "10", "tokenSymbol": "USDT" }
+        { "from": "0x…2399", "to": "0x…0a47", "txHash": "0xload38359", "observedAt": "2026-02-10T08:06:44Z", "amount": "11.9784", "tokenSymbol": "ETH" },
+        { "from": "0x…0a47", "to": "0x…736c", "txHash": "0xload243455", "observedAt": "2026-02-20T23:54:22Z", "amount": "15.3603", "tokenSymbol": "ETH" },
+        { "from": "0x…736c", "to": "0x…dfc0", "txHash": "0xload55627", "observedAt": "2026-05-05T16:37:40Z", "amount": "0.2965", "tokenSymbol": "ETH" }
       ]
     }
   ],
   "limits": { "maxHops": 3, "maxTransfersPerAddress": 100, "maxAddresses": 300 },
   "coverage": [
-    { "direction": "inbound", "hopsSearched": 3, "addressesVisited": 26, "transfersExamined": 26,
+    { "direction": "inbound", "hopsSearched": 3, "addressesVisited": 22, "transfersExamined": 23,
       "stoppedAtServices": [], "skippedHighActivity": [], "truncated": false, "truncationReasons": [] },
-    { "direction": "outbound", "hopsSearched": 3, "addressesVisited": 52, "transfersExamined": 54,
+    { "direction": "outbound", "hopsSearched": 3, "addressesVisited": 34, "transfersExamined": 34,
       "stoppedAtServices": [], "skippedHighActivity": [], "truncated": false, "truncationReasons": [] }
   ]
 }
@@ -157,6 +202,7 @@ GET /v1/exposure/addresses/{address}?maxHops=3&direction=both
 - `path`는 돈이 움직인 순서다. 두 방향 모두 보낸 쪽이 앞이다.
 - `afterListing`은 제재 주소에 닿는 거래가 지정일 이후인지를 말한다. 지정일을 모르면 빠진다.
 - 방향마다 제재 주소 하나당 가장 짧은 경로 하나를 보고한다.
+- `maxAmount`는 그 제재 주소와 이 주소 사이를 옮겨질 수 있었던 금액의 최댓값이다. 위 응답에서는 세 거래 가운데 가장 작은 0.2965 ETH다. 계산할 수 없으면 빠진다. ERC-20 토큰이면 `tokenAddress`가 같이 나온다.
 
 | 응답 | 경우 |
 | --- | --- |
@@ -171,6 +217,9 @@ GET /v1/exposure/addresses/{address}?maxHops=3&direction=both
 | --- | --- |
 | 추적 규칙 | 표 형태 테스트. 시간 순서, 다시 펼치기, 서비스에서 멈춤, 한도, 순환 |
 | 추적 규칙 전체 | 무작위 그래프 2,000개에서 모든 경로를 다 해 보는 탐색과 결과 비교 (찾은 제재 주소와 최소 홉 수) |
+| 금액 계산 | 표 형태 테스트. 가장 작은 거래, 경로 합산, 같은 거래를 지나는 경로, 순환, 토큰 섞임, 읽을 수 없는 금액, 지수 표기 금액 |
+| 금액 계산 전체 | 무작위 그래프 400개에서 최소 컷과 비교. 제재 주소와 이 주소를 갈라놓는 모든 방법을 다 해 보고, 끊어야 하는 거래 금액의 합이 가장 작은 것을 구한다. 최대 유량은 이 값과 같아야 한다 |
+| 추적과 금액 | 작은 직접 거래 뒤의 큰 우회 경로, 시간 규칙에서 빠진 거래, 두 번 읽힌 거래, 따라가지 않은 주소의 거래, 잘린 추적 |
 | SQL | 실제 PostgreSQL에 마이그레이션 전체를 적용하고 실행. 양쪽 읽기, 대소문자, 시간 한계, 주소별 행 제한 |
 | 인덱스 | 지갑 4,000개와 거래 20,000건을 넣고 실행 계획이 두 인덱스를 쓰는지 확인 |
 | 전체 읽기 경로 | 도메인 규칙, 거래 조회, 제재 목록 조회를 실제 SQL로 이어서 실행 |
@@ -207,13 +256,20 @@ QORVI_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5433/qorvi \
 
 같은 질문을 Go 코드 없이 SQL만으로 한 번 더 계산해 대조했다. `maxHops=3`에서 추적 600건(주소 300개 × 2방향), 찾은 경로 49건이 모두 일치했다.
 
+위 표는 `maxAmount` 계산을 넣기 전에 잰 값이고, 넣은 뒤에 이 데이터로 다시 재지는 않았다. 금액 계산은 경로를 찾은 추적에서만 돈다. 계산 자체에 걸리는 시간과 금액을 SQL로 대조한 결과는 [위험 평가의 측정](sanctions-risk.md#측정)에 있다.
+
 합성 데이터는 상대를 고르게 뽑았다. 실제 거래는 소수 주소에 몰리므로, 주소당 한도와 방문 한도에 걸리는 비율은 여기 숫자보다 높을 것이다.
 
 ## 한계
 
 - 저장된 거래만 본다. 거래는 색인된 지갑이 한쪽에라도 있어야 저장되므로, 두 주소 모두 색인되지 않은 구간을 지나는 경로는 찾지 못한다.
 - EVM 주소만 추적한다.
-- 금액을 따지지 않는다. 얼마가 지나갔든, 토큰이 중간에 바뀌었든 시간 순서만 맞으면 경로다. 제재 주소에서 온 금액의 비율은 계산하지 않는다.
+- 경로를 찾을 때는 금액을 따지지 않는다. 얼마가 지나갔든, 토큰이 중간에 바뀌었든 시간 순서만 맞으면 경로다.
+- `maxAmount`는 상한이지 실제로 옮겨진 금액이 아니다. 받은 돈 가운데 제재 주소에서 온 것의 비율도 계산하지 않는다. 그러려면 중간 주소가 주고받은 거래 전체가 있어야 하는데, 저장된 것은 색인된 지갑이 한쪽에 있는 거래뿐이다.
+- `maxAmount`는 추적이 따라간 거래 안에서의 값이다. 최대 홉 수 밖의 경로, 서비스를 지난 경로, 거래가 많아 따라가지 않은 주소를 지난 경로의 금액은 들어 있지 않다.
+- 토큰이 중간에 바뀐 경로에는 `maxAmount`가 없다.
+- 금액은 수집할 때 부동소수점을 거쳐 문자열로 저장된 값이다. 자릿수가 많은 금액은 저장될 때 이미 반올림돼 있을 수 있다.
+- 거래 해시, 보낸 주소, 받은 주소, 토큰, 금액이 모두 같은 거래 두 건은 한 건으로 센다. 저장된 행에는 한 트랜잭션 안의 전송을 구분하는 번호가 없다.
 - 서비스 판단은 저장된 라벨에 달려 있다. 라벨이 없는 서비스는 거래 수 한도로만 걸러진다. 믹서 라벨은 데이터에 없다.
 - 요청마다 새로 계산한다. 결과를 저장하거나 캐시하지 않는다. 워치리스트 주소에 한해 [위험 평가](sanctions-risk.md) 스캔이 등급과 근거를 저장한다.
 - 엔드포인트에 인증과 호출 제한이 없다.
