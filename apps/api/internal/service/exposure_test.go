@@ -178,6 +178,10 @@ func TestExposureServiceReportsPathsInBothDirections(t *testing.T) {
 	if inbound.AfterListing == nil || !*inbound.AfterListing {
 		t.Fatalf("inbound afterListing = %v, want true", inbound.AfterListing)
 	}
+	wantAmount := ExposureAmount{Amount: "2500", TokenSymbol: "USDT", TokenAddress: "0xdac17f958d2ee523a2206206994597c13d831ec7"}
+	if inbound.MaxAmount == nil || *inbound.MaxAmount != wantAmount {
+		t.Fatalf("inbound maxAmount = %+v, want %+v", inbound.MaxAmount, wantAmount)
+	}
 
 	outbound := response.Findings[1]
 	if outbound.Direction != "outbound" || outbound.Hops != 2 || outbound.Status != ScreeningStatusDelisted || outbound.SanctionedAddress != screeningDelistedAddress {
@@ -185,6 +189,9 @@ func TestExposureServiceReportsPathsInBothDirections(t *testing.T) {
 	}
 	if outbound.Path[0].From != exposureSubject || outbound.Path[1].To != screeningDelistedAddress {
 		t.Fatalf("outbound path = %+v, want subject first and the delisted address last", outbound.Path)
+	}
+	if outbound.MaxAmount == nil || *outbound.MaxAmount != wantAmount {
+		t.Fatalf("outbound maxAmount = %+v, want %+v", outbound.MaxAmount, wantAmount)
 	}
 
 	if len(response.Coverage) != 2 || response.Coverage[0].Direction != "inbound" || response.Coverage[1].Direction != "outbound" {
@@ -195,6 +202,66 @@ func TestExposureServiceReportsPathsInBothDirections(t *testing.T) {
 			t.Fatalf("%s coverage = %+v", coverage.Direction, coverage)
 		}
 	}
+}
+
+func TestExposureServiceMaxAmount(t *testing.T) {
+	t.Parallel()
+
+	eth := func(from string, to string, dayOfYear int, amount string) domain.Transfer {
+		transfer := exposureTransfer(from, to, dayOfYear)
+		transfer.Amount, transfer.TokenSymbol, transfer.TokenAddress = amount, "ETH", ""
+		return transfer
+	}
+	trace := func(t *testing.T, limits domain.ExposureLimits, transfers ...domain.Transfer) ExposureFinding {
+		t.Helper()
+		service := newExposureTestService(&fakeExposureGraph{transfers: transfers}, newScreeningTestRepository())
+		if limits != (domain.ExposureLimits{}) {
+			service.Limits = limits
+		}
+		response, err := service.TraceAddress(context.Background(), ExposureRequest{Address: exposureSubject, Direction: "inbound"})
+		if err != nil {
+			t.Fatalf("trace: %v", err)
+		}
+		if len(response.Findings) != 1 {
+			t.Fatalf("findings = %+v, want 1", response.Findings)
+		}
+		return response.Findings[0]
+	}
+
+	t.Run("every route counts, not only the path shown", func(t *testing.T) {
+		finding := trace(t, domain.ExposureLimits{},
+			eth(screeningListedAddress, exposureSubject, 9, "0.1"),
+			eth(screeningListedAddress, exposureHopA, 3, "50"),
+			eth(exposureHopA, exposureSubject, 5, "30"),
+		)
+		if finding.Hops != 1 || len(finding.Path) != 1 || finding.Path[0].Amount != "0.1" {
+			t.Fatalf("finding = %+v, want the direct transfer as the path", finding)
+		}
+		if want := (ExposureAmount{Amount: "30.1", TokenSymbol: "ETH"}); finding.MaxAmount == nil || *finding.MaxAmount != want {
+			t.Fatalf("maxAmount = %+v, want %+v", finding.MaxAmount, want)
+		}
+	})
+
+	t.Run("two tokens on the way: no amount", func(t *testing.T) {
+		finding := trace(t, domain.ExposureLimits{},
+			exposureTransfer(screeningListedAddress, exposureHopA, 3),
+			eth(exposureHopA, exposureSubject, 5, "1"),
+		)
+		if finding.MaxAmount != nil {
+			t.Fatalf("maxAmount = %+v, want none", finding.MaxAmount)
+		}
+	})
+
+	t.Run("a trace cut short: no amount", func(t *testing.T) {
+		finding := trace(t, domain.ExposureLimits{MaxHops: 3, MaxTransfersPerAddress: 2, MaxAddresses: 300},
+			eth(screeningListedAddress, exposureSubject, 9, "0.1"),
+			eth(exposureHopA, exposureSubject, 8, "1"),
+			eth(exposureHopB, exposureSubject, 7, "1"),
+		)
+		if finding.MaxAmount != nil {
+			t.Fatalf("maxAmount = %+v, want none", finding.MaxAmount)
+		}
+	})
 }
 
 func TestExposureServiceStatus(t *testing.T) {

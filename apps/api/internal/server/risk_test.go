@@ -43,6 +43,10 @@ func TestAssessSanctionsRiskRoute(t *testing.T) {
 	if data.Limits.MaxHops != 2 || len(data.Coverage) != 2 {
 		t.Fatalf("limits = %+v coverage = %+v", data.Limits, data.Coverage)
 	}
+	// 1200 went in at the far end and 1150 came on: no more than 1150.
+	if want := `"maxAmount":{"amount":"1150","tokenSymbol":"USDT"}`; !strings.Contains(rr.Body.String(), want) {
+		t.Fatalf("response is missing %s: %s", want, rr.Body.String())
+	}
 	if body.Meta.Freshness.Source != "sanctions_list" {
 		t.Fatalf("unexpected freshness source %q", body.Meta.Freshness.Source)
 	}
@@ -65,6 +69,9 @@ func TestAssessSanctionsRiskRouteForAListedAddress(t *testing.T) {
 		if !strings.Contains(raw, want) {
 			t.Errorf("response is missing %s: %s", want, raw)
 		}
+	}
+	if strings.Contains(raw, "maxAmount") {
+		t.Errorf("a reason about the address itself has no amount: %s", raw)
 	}
 }
 

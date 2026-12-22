@@ -17,10 +17,14 @@ type RiskReason struct {
 	Hops              int    `json:"hops"`
 	SanctionedAddress string `json:"sanctionedAddress"`
 	// Status is "listed" or "delisted".
-	Status       string             `json:"status"`
-	AfterListing *bool              `json:"afterListing,omitempty"`
-	Matches      []ScreeningMatch   `json:"matches"`
-	Path         []ExposureTransfer `json:"path"`
+	Status       string           `json:"status"`
+	AfterListing *bool            `json:"afterListing,omitempty"`
+	Matches      []ScreeningMatch `json:"matches"`
+	// MaxAmount is the most value that can have moved between the sanctioned
+	// address and this one; see ExposureFinding.MaxAmount. The rule
+	// "small_inbound_from_listed" applies when it is known and small.
+	MaxAmount *ExposureAmount    `json:"maxAmount,omitempty"`
+	Path      []ExposureTransfer `json:"path"`
 }
 
 // RiskResponse is the sanctions risk assessment of one address.
@@ -105,6 +109,7 @@ func toRiskReason(reason domain.SanctionsRiskReason) RiskReason {
 		converted.Side = finding.Direction
 		converted.Hops = finding.Hops
 		converted.AfterListing = finding.AfterListing
+		converted.MaxAmount = finding.MaxAmount
 		converted.Path = finding.Path
 	}
 	return converted
