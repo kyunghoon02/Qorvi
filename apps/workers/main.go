@@ -52,6 +52,7 @@ func main() {
 		Source:          providers.NewOFACSanctionsListClient(sanctionsListURLFromEnv(), nil),
 		MaxRemovalRatio: sanctionsSyncMaxRemovalRatioFromEnv(),
 	}
+	sanctionsRiskScan := SanctionsRiskScanService{Limit: sanctionsRiskScanLimitFromEnv()}
 
 	var clients *db.StorageClients
 	if requiresWorkerStorage(mode) {
@@ -177,12 +178,26 @@ func main() {
 		exchangeListingRegistrySync.JobRuns = db.NewJobRunStoreFromClients(clients)
 		sanctionsListSync.Store = db.NewSanctionsStoreFromClients(clients)
 		sanctionsListSync.JobRuns = db.NewJobRunStoreFromClients(clients)
+		sanctionsRiskScan.Targets = db.NewSanctionsRiskStoreFromClients(clients)
+		sanctionsRiskScan.Graph = db.NewExposureStoreFromClients(clients)
+		sanctionsRiskScan.Sanctions = db.NewSanctionsStoreFromClients(clients)
+		sanctionsRiskScan.Alerts = alerts
+		sanctionsRiskScan.JobRuns = db.NewJobRunStoreFromClients(clients)
 	}
 
 	// The shared dispatcher below already takes fifteen positional services, so
 	// this mode is handled here instead of adding a sixteenth.
 	if mode == workerModeSanctionsListSync {
 		output, err := runSanctionsListSyncMode(appCtx, sanctionsListSync)
+		if err != nil {
+			log.Fatalf("worker execution failed: %v", err)
+		}
+		fmt.Println(output)
+		return
+	}
+
+	if mode == workerModeSanctionsRiskScan {
+		output, err := runSanctionsRiskScanMode(appCtx, sanctionsRiskScan)
 		if err != nil {
 			log.Fatalf("worker execution failed: %v", err)
 		}
@@ -376,5 +391,6 @@ func requiresWorkerStorage(mode string) bool {
 		mode == workerModeWalletTrackingSubscriptionSync ||
 		mode == workerModeExchangeListingRegistrySync ||
 		mode == workerModeSanctionsListSync ||
+		mode == workerModeSanctionsRiskScan ||
 		mode == workerModeBillingSubscriptionSync
 }

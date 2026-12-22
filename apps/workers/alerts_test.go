@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,6 +141,56 @@ func TestWalletSignalAlertDispatcherCreatesAndSuppressesAlerts(t *testing.T) {
 	}
 	if report.SuppressedRules != 1 {
 		t.Fatalf("expected cooldown suppression, got %#v", report)
+	}
+}
+
+func TestWalletSignalAlertDispatcherDedupsOnATokenWhenGivenOne(t *testing.T) {
+	t.Parallel()
+
+	dedupKeyAt := func(observedAt string, severity domain.AlertSeverity, token string) string {
+		t.Helper()
+
+		events := &fakeAlertEventRecorder{}
+		dispatcher := WalletSignalAlertDispatcher{
+			Rules: &fakeWalletAlertRuleMatcher{rules: []domain.AlertRule{{
+				ID:              "rule_1",
+				OwnerUserID:     "user_1",
+				IsEnabled:       true,
+				CooldownSeconds: 3600,
+				Definition:      map[string]any{"watchlistId": "watch_1", "signalTypes": []any{"sanctions_risk"}, "minimumSeverity": "low"},
+			}}},
+			Events: events,
+		}
+		report, err := dispatcher.DispatchWalletSignal(context.Background(), WalletSignalAlertRequest{
+			WalletRef:  db.WalletRef{Chain: domain.ChainEVM, Address: "0x1234567890abcdef1234567890abcdef12345678"},
+			SignalType: "sanctions_risk",
+			Severity:   severity,
+			ObservedAt: observedAt,
+			DedupToken: token,
+		})
+		if err != nil || report.EventsCreated != 1 || len(events.records) != 1 {
+			t.Fatalf("dispatch: %v %+v", err, report)
+		}
+		return events.records[0].DedupKey
+	}
+
+	// With a token the key names the rule, the wallet and the token, and
+	// nothing about when the signal was seen or how severe it was.
+	first := dedupKeyAt("2026-03-21T01:00:00Z", domain.AlertSeverityHigh, "revision-3")
+	want := "rule_1:sanctions_risk:evm:0x1234567890abcdef1234567890abcdef12345678:revision-3"
+	if first != want {
+		t.Fatalf("dedup key = %q, want %q", first, want)
+	}
+	if later := dedupKeyAt("2026-04-02T09:00:00Z", domain.AlertSeverityLow, " revision-3 "); later != first {
+		t.Fatalf("the same token a week later gave %q, want %q", later, first)
+	}
+	if next := dedupKeyAt("2026-03-21T01:00:00Z", domain.AlertSeverityHigh, "revision-4"); next == first {
+		t.Fatal("a new token must give a new key")
+	}
+	// Without one the key still carries the severity and the time window.
+	timed := dedupKeyAt("2026-03-21T01:00:00Z", domain.AlertSeverityHigh, "")
+	if timed == first || !strings.Contains(timed, ":high:") {
+		t.Fatalf("dedup key without a token = %q", timed)
 	}
 }
 
