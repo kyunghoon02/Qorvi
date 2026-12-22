@@ -15,8 +15,10 @@ out of that starting point, and the project later expanded toward broader
 wallet intelligence.
 
 It is a personal project, not a compliance tool. It can check an address
-against the OFAC SDN list (see [Sanctions Screening](#sanctions-screening)),
-but it does not provide regulatory-grade screening or risk scoring.
+against the OFAC SDN list (see [Sanctions Screening](#sanctions-screening))
+and trace how it connects to listed addresses (see
+[Exposure Tracing](#exposure-tracing)), but it does not provide
+regulatory-grade screening or risk scoring.
 
 ## What It Does
 
@@ -52,6 +54,30 @@ address was not on the list; it is not a statement that the address is safe.
 
 Design notes, sync rules, tests, and measurements are in
 [docs/architecture/sanctions-screening.md](docs/architecture/sanctions-screening.md).
+
+## Exposure Tracing
+
+Screening only says whether an address is on the list itself. Exposure tracing
+follows stored transfers to see whether an address is connected to a listed
+one: where its funds came from, and where they went.
+
+```
+GET /v1/exposure/addresses/{address}?maxHops=3&direction=both
+```
+
+- A path counts only if its transfers are possible in time order: value has to
+  arrive at an address before it can leave it.
+- The trace stops at exchanges, bridges and other pooled services, and does not
+  follow addresses with more transfers than the per-address limit.
+- Every finding carries the transfers that make up the path (hash, time,
+  amount, token).
+- The response also reports how far the trace looked: addresses visited, where
+  it stopped, and whether a limit cut it short. `none_found` means no path was
+  found in the stored transfers within those limits, not that the address is
+  clean.
+
+Rules, SQL, tests, and measurements are in
+[docs/architecture/exposure-tracing.md](docs/architecture/exposure-tracing.md).
 
 ## Product Flow
 
