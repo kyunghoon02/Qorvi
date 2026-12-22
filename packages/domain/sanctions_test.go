@@ -27,6 +27,12 @@ func TestNormalizeScreeningAddress(t *testing.T) {
 			wantFamily: AddressFamilyEVM,
 		},
 		{
+			name:       "uppercase prefix is accepted",
+			input:      "0X1CAB8177ACE78B1B6B1C393371F4F2DCAE40CBEB",
+			wantKey:    "0x1cab8177ace78b1b6b1c393371f4f2dcae40cbeb",
+			wantFamily: AddressFamilyEVM,
+		},
+		{
 			name:       "tron address keeps its case",
 			input:      "TA3941uFAvmVQxYqrLCXeSVgBTm1aaaaaa",
 			wantKey:    "TA3941uFAvmVQxYqrLCXeSVgBTm1aaaaaa",
