@@ -14,8 +14,9 @@ report, CEX transfer hints, bridge-usage classification, and risk flags grew
 out of that starting point, and the project later expanded toward broader
 wallet intelligence.
 
-It is a personal project, not a compliance tool. It does not screen against
-sanctions lists or provide regulatory-grade risk scoring.
+It is a personal project, not a compliance tool. It can check an address
+against the OFAC SDN list (see [Sanctions Screening](#sanctions-screening)),
+but it does not provide regulatory-grade screening or risk scoring.
 
 ## What It Does
 
@@ -32,6 +33,25 @@ sanctions lists or provide regulatory-grade risk scoring.
   analysis snapshot.
 - Uses live provider data only. If providers are unavailable, Qorvi returns an
   error rather than mock output.
+
+## Sanctions Screening
+
+A Go worker downloads the OFAC SDN list once a day, keeps the digital currency
+addresses in PostgreSQL with their removal history, and the Go API checks
+addresses against the stored copy.
+
+```
+GET  /v1/screening/addresses/{address}
+POST /v1/screening/addresses            # up to 100 addresses
+```
+
+Each address comes back as `listed`, `delisted`, or `not_listed`, with the
+designated party, sanctions programs, and listing date behind every match, plus
+the publication date of the list the answer is based on. `not_listed` means the
+address was not on the list; it is not a statement that the address is safe.
+
+Design notes, sync rules, tests, and measurements are in
+[docs/architecture/sanctions-screening.md](docs/architecture/sanctions-screening.md).
 
 ## Product Flow
 
