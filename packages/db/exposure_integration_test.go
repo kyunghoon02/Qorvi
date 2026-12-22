@@ -447,31 +447,15 @@ func TestExposureTraceOverPostgres(t *testing.T) {
 		t.Fatalf("sync sanctions list: %v", err)
 	}
 
-	graph := NewPostgresExposureStore(database.connect(t))
-	trace := domain.NewExposureTrace(x, domain.ExposureDirectionInbound, domain.ExposureLimits{MaxHops: 4})
-	for {
-		frontier := trace.Frontier()
-		if len(frontier) == 0 {
-			break
-		}
-		transfers, err := graph.ReadExposureTransfers(ctx, domain.ChainEVM, domain.ExposureDirectionInbound, frontier, trace.Limits().MaxTransfersPerAddress+1)
-		if err != nil {
-			t.Fatalf("read transfers: %v", err)
-		}
-		counterparts := domain.TransferCounterparts(domain.ExposureDirectionInbound, transfers)
-		rows, err := sanctions.FindSanctionedAddresses(ctx, counterparts)
-		if err != nil {
-			t.Fatalf("find sanctioned: %v", err)
-		}
-		listed := map[string][]domain.SanctionedAddress{}
-		for _, row := range rows {
-			listed[row.Address] = append(listed[row.Address], row)
-		}
-		entityTypes, err := graph.ReadAddressEntityTypes(ctx, domain.ChainEVM, counterparts)
-		if err != nil {
-			t.Fatalf("read entity types: %v", err)
-		}
-		trace.Advance(domain.ExposureHop{Transfers: transfers, Sanctioned: listed, EntityTypes: entityTypes})
+	// The same source and the same loop the API and the risk scan use.
+	source := ExposureTraceSource{
+		Graph:     NewPostgresExposureStore(database.connect(t)),
+		Sanctions: sanctions,
+		Chain:     domain.ChainEVM,
+	}
+	trace, err := domain.RunExposureTrace(ctx, source, x, domain.ExposureDirectionInbound, domain.ExposureLimits{MaxHops: 4})
+	if err != nil {
+		t.Fatalf("run trace: %v", err)
 	}
 
 	findings := trace.Findings()

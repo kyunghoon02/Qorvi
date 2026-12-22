@@ -219,6 +219,40 @@ func TestAssessSanctionsRiskReasonsCarryTheirEvidence(t *testing.T) {
 	}
 }
 
+func TestSanctionsRiskAssessmentSummary(t *testing.T) {
+	t.Parallel()
+
+	listedOn := day(100)
+	second := riskRow("s", &listedOn, false)
+	second.EntityUID, second.EntityName = "uid-2", "Another Entity"
+	finding := ExposureFinding{
+		Direction: ExposureDirectionInbound,
+		Address:   "s",
+		Hops:      2,
+		Path:      []Transfer{transfer("s", "a", 150), transfer("a", "subject", 160)},
+		Matches:   []SanctionedAddress{riskRow("s", &listedOn, false), second, riskRow("s", &listedOn, false)},
+	}
+
+	summary := AssessSanctionsRisk("subject", []SanctionedAddress{riskRow("subject", &listedOn, false)}, []ExposureFinding{finding}, nil).Summary()
+	want := []SanctionsRiskReasonSummary{
+		{
+			Rule: SanctionsRiskRuleListed, Level: SanctionsRiskCritical, Side: "self",
+			SanctionedAddress: "subject", EntityNames: []string{"Entity subject"}, TxHashes: []string{},
+		},
+		{
+			Rule: SanctionsRiskRuleTwoHops, Level: SanctionsRiskMedium, Side: "inbound", Hops: 2,
+			SanctionedAddress: "s", EntityNames: []string{"Another Entity", "Entity s"},
+			TxHashes: []string{"0xs-a-150", "0xa-subject-160"},
+		},
+	}
+	if !reflect.DeepEqual(summary, want) {
+		t.Fatalf("summary = %+v, want %+v", summary, want)
+	}
+	if empty := (SanctionsRiskAssessment{}).Summary(); empty == nil || len(empty) != 0 {
+		t.Fatalf("an empty assessment should summarise to an empty list, got %v", empty)
+	}
+}
+
 func TestAssessSanctionsRiskIncomplete(t *testing.T) {
 	t.Parallel()
 
