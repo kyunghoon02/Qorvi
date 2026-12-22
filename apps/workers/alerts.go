@@ -25,6 +25,11 @@ type WalletSignalAlertRequest struct {
 	Severity   domain.AlertSeverity
 	ObservedAt string
 	Payload    map[string]any
+	// DedupToken names the thing the alert is about, for signals that are
+	// recomputed on a schedule and would otherwise alert on every run. With a
+	// token, a rule gets one event per token, whenever the signal is observed.
+	// Without one, events are deduplicated by severity and time window.
+	DedupToken string
 }
 
 type AlertDispatchReport struct {
@@ -47,6 +52,7 @@ const (
 	alertSignalTypeClusterScore    = "cluster_score"
 	alertSignalTypeShadowExit      = "shadow_exit"
 	alertSignalTypeFirstConnection = "first_connection"
+	alertSignalTypeSanctionsRisk   = "sanctions_risk"
 )
 
 type WalletSignalAlertDispatcher struct {
@@ -113,6 +119,9 @@ func (d WalletSignalAlertDispatcher) DispatchWalletSignal(ctx context.Context, r
 		}
 
 		dedupKey := buildWalletSignalDedupKey(rule.ID, eventKey, severity, observedAt, rule.CooldownSeconds)
+		if token := strings.TrimSpace(request.DedupToken); token != "" {
+			dedupKey = buildWalletSignalTokenDedupKey(rule.ID, eventKey, token)
+		}
 		payload := cloneAlertPayload(request.Payload)
 		payload["matched_watchlist_id"] = definition.WatchlistID
 		payload["matched_alert_rule_id"] = rule.ID
@@ -203,6 +212,15 @@ func buildWalletSignalDedupKey(
 	value, err := domain.NormalizeAlertDedupKey(fmt.Sprintf("%s:%s:%s:%s", strings.TrimSpace(ruleID), eventKey, severity, bucket))
 	if err != nil {
 		return fmt.Sprintf("%s:%s:%s:%s", strings.TrimSpace(ruleID), eventKey, severity, bucket)
+	}
+	return value
+}
+
+func buildWalletSignalTokenDedupKey(ruleID string, eventKey string, token string) string {
+	raw := fmt.Sprintf("%s:%s:%s", strings.TrimSpace(ruleID), eventKey, token)
+	value, err := domain.NormalizeAlertDedupKey(raw)
+	if err != nil {
+		return raw
 	}
 	return value
 }
