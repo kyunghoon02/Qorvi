@@ -9,11 +9,11 @@ type EntityMember struct {
 }
 
 type EntityInterpretation struct {
-	EntityKey        string       `json:"entity_key"`
-	EntityType       string       `json:"entity_type"`
-	DisplayName      string       `json:"display_name"`
-	WalletCount      int          `json:"wallet_count"`
-	LatestActivityAt string       `json:"latest_activity_at,omitempty"`
+	EntityKey        string         `json:"entity_key"`
+	EntityType       string         `json:"entity_type"`
+	DisplayName      string         `json:"display_name"`
+	WalletCount      int            `json:"wallet_count"`
+	LatestActivityAt string         `json:"latest_activity_at,omitempty"`
 	Members          []EntityMember `json:"members"`
-	Findings         []Finding    `json:"findings"`
+	Findings         []Finding      `json:"findings"`
 }

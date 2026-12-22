@@ -25,11 +25,11 @@ type CuratedWalletSeedBootstrapService struct {
 }
 
 type CuratedWalletSeedBootstrapReport struct {
-	Source            string
-	SeedsSeen         int
-	SeedsEnqueued     int
-	SeedsDeduped      int
-	CategoriesSeen    []string
+	Source         string
+	SeedsSeen      int
+	SeedsEnqueued  int
+	SeedsDeduped   int
+	CategoriesSeen []string
 }
 
 func (s CuratedWalletSeedBootstrapService) RunEnqueue(ctx context.Context) (CuratedWalletSeedBootstrapReport, error) {
@@ -83,12 +83,12 @@ func (s CuratedWalletSeedBootstrapService) RunEnqueue(ctx context.Context) (Cura
 				TrackingPriority: seed.TrackingPriority,
 				ObservedAt:       s.now().UTC(),
 				Notes: map[string]any{
-					"collector":    "curated_wallet_seed",
-					"seed_source":  source,
+					"collector":     "curated_wallet_seed",
+					"seed_source":   source,
 					"seed_category": seed.Category,
-					"display_name": seed.DisplayName,
-					"description":  seed.Description,
-					"tags":         append([]string(nil), seed.Tags...),
+					"display_name":  seed.DisplayName,
+					"description":   seed.Description,
+					"tags":          append([]string(nil), seed.Tags...),
 				},
 			}); err != nil {
 				return CuratedWalletSeedBootstrapReport{}, err

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/redis/go-redis/v9"
 	"github.com/qorvi/qorvi/packages/domain"
+	"github.com/redis/go-redis/v9"
 )
 
 type moralisKVClient interface {

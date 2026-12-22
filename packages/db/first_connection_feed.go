@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/qorvi/qorvi/packages/domain"
 	"github.com/jackc/pgx/v5"
+	"github.com/qorvi/qorvi/packages/domain"
 )
 
 const latestFirstConnectionFeedSQL = `

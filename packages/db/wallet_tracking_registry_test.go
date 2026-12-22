@@ -16,12 +16,12 @@ type fakeWalletTrackingRegistryRows struct {
 	err    error
 }
 
-func (r *fakeWalletTrackingRegistryRows) Close() {}
-func (r *fakeWalletTrackingRegistryRows) Err() error { return r.err }
-func (r *fakeWalletTrackingRegistryRows) CommandTag() pgconn.CommandTag { return pgconn.CommandTag{} }
+func (r *fakeWalletTrackingRegistryRows) Close()                                       {}
+func (r *fakeWalletTrackingRegistryRows) Err() error                                   { return r.err }
+func (r *fakeWalletTrackingRegistryRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
 func (r *fakeWalletTrackingRegistryRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
-func (r *fakeWalletTrackingRegistryRows) RawValues() [][]byte { return nil }
-func (r *fakeWalletTrackingRegistryRows) Conn() *pgx.Conn { return nil }
+func (r *fakeWalletTrackingRegistryRows) RawValues() [][]byte                          { return nil }
+func (r *fakeWalletTrackingRegistryRows) Conn() *pgx.Conn                              { return nil }
 func (r *fakeWalletTrackingRegistryRows) Values() ([]any, error) {
 	if r.index == 0 || r.index > len(r.values) {
 		return nil, errors.New("values called out of range")

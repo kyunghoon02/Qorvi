@@ -101,7 +101,7 @@ func TestWalletSignalAlertDispatcherCreatesAndSuppressesAlerts(t *testing.T) {
 	}
 
 	report, err := dispatcher.DispatchWalletSignal(context.Background(), WalletSignalAlertRequest{
-		WalletRef: db.WalletRef{Chain: domain.ChainEVM, Address: "0x1234567890abcdef1234567890abcdef12345678"},
+		WalletRef:  db.WalletRef{Chain: domain.ChainEVM, Address: "0x1234567890abcdef1234567890abcdef12345678"},
 		SignalType: alertSignalTypeShadowExit,
 		Severity:   domain.AlertSeverityHigh,
 		ObservedAt: now.Format(time.RFC3339),
@@ -129,7 +129,7 @@ func TestWalletSignalAlertDispatcherCreatesAndSuppressesAlerts(t *testing.T) {
 		CreatedAt:   now.Add(-5 * time.Minute),
 	}
 	report, err = dispatcher.DispatchWalletSignal(context.Background(), WalletSignalAlertRequest{
-		WalletRef: db.WalletRef{Chain: domain.ChainEVM, Address: "0x1234567890abcdef1234567890abcdef12345678"},
+		WalletRef:  db.WalletRef{Chain: domain.ChainEVM, Address: "0x1234567890abcdef1234567890abcdef12345678"},
 		SignalType: alertSignalTypeShadowExit,
 		Severity:   domain.AlertSeverityHigh,
 		ObservedAt: now.Add(10 * time.Minute).Format(time.RFC3339),
@@ -231,7 +231,7 @@ func TestWalletSignalAlertDispatcherAllowsSeverityEscalationDuringCooldown(t *te
 	}
 
 	report, err := dispatcher.DispatchWalletSignal(context.Background(), WalletSignalAlertRequest{
-		WalletRef: db.WalletRef{Chain: domain.ChainEVM, Address: "0x1234567890abcdef1234567890abcdef12345678"},
+		WalletRef:  db.WalletRef{Chain: domain.ChainEVM, Address: "0x1234567890abcdef1234567890abcdef12345678"},
 		SignalType: alertSignalTypeShadowExit,
 		Severity:   domain.AlertSeverityCritical,
 		ObservedAt: now.Add(10 * time.Minute).Format(time.RFC3339),

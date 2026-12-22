@@ -67,7 +67,7 @@ func TestLabeledWalletGraphReaderAttachesWalletAndEntityLabels(t *testing.T) {
 	)
 
 	got, err := reader.ReadWalletGraph(context.Background(), WalletGraphQuery{
-		Ref:           WalletRef{Chain: domain.ChainEVM, Address: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+		Ref:            WalletRef{Chain: domain.ChainEVM, Address: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
 		DepthRequested: 1,
 		DepthResolved:  1,
 	})

@@ -10,8 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j"
-	"github.com/redis/go-redis/v9"
 	"github.com/qorvi/qorvi/packages/domain"
+	"github.com/redis/go-redis/v9"
 )
 
 type fakeRow struct {
