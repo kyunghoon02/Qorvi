@@ -125,13 +125,13 @@ func (c *HTTPStripeClient) GetSubscription(
 	}
 
 	var payload struct {
-		ID                 string `json:"id"`
-		CustomerID         string `json:"customer"`
-		Status             string `json:"status"`
-		CurrentPeriodStart int64  `json:"current_period_start"`
-		CurrentPeriodEnd   int64  `json:"current_period_end"`
-		CancelAt           int64  `json:"cancel_at"`
-		CanceledAt         int64  `json:"canceled_at"`
+		ID                 string            `json:"id"`
+		CustomerID         string            `json:"customer"`
+		Status             string            `json:"status"`
+		CurrentPeriodStart int64             `json:"current_period_start"`
+		CurrentPeriodEnd   int64             `json:"current_period_end"`
+		CancelAt           int64             `json:"cancel_at"`
+		CanceledAt         int64             `json:"canceled_at"`
 		Metadata           map[string]string `json:"metadata"`
 		Items              struct {
 			Data []struct {

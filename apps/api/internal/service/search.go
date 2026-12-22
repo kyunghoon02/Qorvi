@@ -27,16 +27,16 @@ const (
 )
 
 const (
-	searchStaleRefreshAfter      = 30 * time.Minute
-	searchStaleRefreshWindowDays = 90
-	searchStaleRefreshLimit      = 500
-	searchStaleRefreshDepth      = 1
+	searchStaleRefreshAfter       = 30 * time.Minute
+	searchStaleRefreshWindowDays  = 90
+	searchStaleRefreshLimit       = 500
+	searchStaleRefreshDepth       = 1
 	searchManualRefreshWindowDays = 365
 	searchManualRefreshLimit      = 1000
 	searchManualRefreshDepth      = 1
 	searchLookupMissWindowDays    = 180
 	searchLookupMissLimit         = 750
-	searchLookupMissDepth        = 1
+	searchLookupMissDepth         = 1
 )
 
 type SearchResult struct {
@@ -69,10 +69,10 @@ type WalletSummaryLookup interface {
 }
 
 type SearchService struct {
-	wallets WalletSummaryLookup
-	queue   db.WalletBackfillQueueStore
+	wallets  WalletSummaryLookup
+	queue    db.WalletBackfillQueueStore
 	tracking db.WalletTrackingStateStore
-	Now     func() time.Time
+	Now      func() time.Time
 }
 
 func NewSearchService(wallets WalletSummaryLookup) *SearchService {
@@ -92,10 +92,10 @@ func NewSearchServiceWithBackfillQueueAndTracking(
 	tracking db.WalletTrackingStateStore,
 ) *SearchService {
 	return &SearchService{
-		wallets: wallets,
-		queue:   queue,
+		wallets:  wallets,
+		queue:    queue,
 		tracking: tracking,
-		Now:     time.Now,
+		Now:      time.Now,
 	}
 }
 

@@ -16,11 +16,11 @@ type fakeWalletTrackingWallets struct {
 func (f *fakeWalletTrackingWallets) EnsureWallet(_ context.Context, ref WalletRef) (WalletSummaryIdentity, error) {
 	f.refs = append(f.refs, ref)
 	return WalletSummaryIdentity{
-		WalletID:   "wallet_tracking_fixture",
-		Chain:      ref.Chain,
-		Address:    ref.Address,
-		CreatedAt:  time.Date(2026, time.March, 20, 1, 2, 3, 0, time.UTC),
-		UpdatedAt:  time.Date(2026, time.March, 20, 1, 2, 3, 0, time.UTC),
+		WalletID:    "wallet_tracking_fixture",
+		Chain:       ref.Chain,
+		Address:     ref.Address,
+		CreatedAt:   time.Date(2026, time.March, 20, 1, 2, 3, 0, time.UTC),
+		UpdatedAt:   time.Date(2026, time.March, 20, 1, 2, 3, 0, time.UTC),
 		DisplayName: "fixture",
 	}, nil
 }

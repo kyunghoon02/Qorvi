@@ -41,16 +41,16 @@ ORDER BY GREATEST(w.updated_at, wi.updated_at) DESC, wi.item_key
 `
 
 type CuratedWalletSeed struct {
-	ListID      string
-	ListName    string
-	ListNotes   string
-	ListTags    []string
-	ItemID      string
-	Chain       domain.Chain
-	Address     string
-	ItemTags    []string
-	ItemNotes   string
-	UpdatedAt   time.Time
+	ListID    string
+	ListName  string
+	ListNotes string
+	ListTags  []string
+	ItemID    string
+	Chain     domain.Chain
+	Address   string
+	ItemTags  []string
+	ItemNotes string
+	UpdatedAt time.Time
 }
 
 type PostgresWatchlistWalletSeedReader struct {

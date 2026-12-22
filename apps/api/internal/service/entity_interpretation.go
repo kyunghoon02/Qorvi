@@ -22,13 +22,13 @@ type EntityMember struct {
 }
 
 type EntityInterpretation struct {
-	EntityKey        string       `json:"entityKey"`
-	EntityType       string       `json:"entityType"`
-	DisplayName      string       `json:"displayName"`
-	WalletCount      int          `json:"walletCount"`
-	LatestActivityAt string       `json:"latestActivityAt,omitempty"`
+	EntityKey        string         `json:"entityKey"`
+	EntityType       string         `json:"entityType"`
+	DisplayName      string         `json:"displayName"`
+	WalletCount      int            `json:"walletCount"`
+	LatestActivityAt string         `json:"latestActivityAt,omitempty"`
 	Members          []EntityMember `json:"members"`
-	Findings         []FindingItem `json:"findings"`
+	Findings         []FindingItem  `json:"findings"`
 }
 
 type EntityInterpretationService struct {
