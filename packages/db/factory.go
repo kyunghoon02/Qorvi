@@ -223,6 +223,14 @@ func NewSanctionsStoreFromClients(clients *StorageClients) *PostgresSanctionsSto
 	return NewPostgresSanctionsStoreFromPool(clients.Postgres)
 }
 
+func NewExposureStoreFromClients(clients *StorageClients) *PostgresExposureStore {
+	if clients == nil || clients.Postgres == nil {
+		return nil
+	}
+
+	return NewPostgresExposureStore(clients.Postgres)
+}
+
 func NewSignalEventStoreFromClients(clients *StorageClients) *PostgresSignalEventStore {
 	if clients == nil {
 		return nil
