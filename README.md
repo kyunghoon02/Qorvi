@@ -15,10 +15,11 @@ out of that starting point, and the project later expanded toward broader
 wallet intelligence.
 
 It is a personal project, not a compliance tool. It can check an address
-against the OFAC SDN list (see [Sanctions Screening](#sanctions-screening))
-and trace how it connects to listed addresses (see
-[Exposure Tracing](#exposure-tracing)), but it does not provide
-regulatory-grade screening or risk scoring.
+against the OFAC SDN list (see [Sanctions Screening](#sanctions-screening)),
+trace how it connects to listed addresses (see
+[Exposure Tracing](#exposure-tracing)), and turn both into a level with its
+own rule table (see [Risk Assessment](#risk-assessment)). The rules are this
+project's own; it does not provide regulatory-grade screening or risk scoring.
 
 ## What It Does
 
@@ -78,6 +79,33 @@ GET /v1/exposure/addresses/{address}?maxHops=3&direction=both
 
 Rules, SQL, tests, and measurements are in
 [docs/architecture/exposure-tracing.md](docs/architecture/exposure-tracing.md).
+
+## Risk Assessment
+
+A rule table turns the screening result and the traced paths into one level,
+from `none` to `critical`, and a worker keeps watchlisted addresses assessed.
+
+```
+GET /v1/risk/addresses/{address}?maxHops=3&direction=both
+```
+
+- One rule gives one level, and an address takes the highest level among the
+  rules that applied: on the list itself is `critical`, a direct transfer with
+  a listed address is `high`, two hops away is `medium`, and so on. There is no
+  summed score; every level names the rule behind it.
+- Each reason carries its evidence: the sanctioned address, the list entry, and
+  the transfers of the path.
+- `incomplete` is set when a limit cut the trace short, so the level may be
+  lower than it should be.
+- The `sanctions-risk-scan` worker assesses the addresses on watchlists, stores
+  the result, and sends it through the existing alert pipeline as the
+  `sanctions_risk` signal.
+- An alert goes out when the level rises or a new sanctioned address appears,
+  once per alert rule, however often the scan runs. A level that drops is
+  recorded but not announced.
+
+The rule table, change detection, tests, and measurements are in
+[docs/architecture/sanctions-risk.md](docs/architecture/sanctions-risk.md).
 
 ## Product Flow
 
