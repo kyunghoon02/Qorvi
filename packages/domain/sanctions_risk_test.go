@@ -1,0 +1,480 @@
+package domain
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+)
+
+func riskRow(address string, listedOn *time.Time, removed bool) SanctionedAddress {
+	row := SanctionedAddress{
+		ListSource: SanctionsListOFACSDN,
+		EntityUID:  "uid-" + address,
+		EntityName: "Entity " + address,
+		ListedOn:   listedOn,
+		Address:    address,
+	}
+	if removed {
+		removedAt := day(300)
+		row.RemovedAt = &removedAt
+	}
+	return row
+}
+
+func riskFinding(direction ExposureDirection, sanctioned string, hops int, touchingDay int, row SanctionedAddress) ExposureFinding {
+	path := make([]Transfer, 0, hops)
+	for step := 0; step < hops; step++ {
+		path = append(path, transfer("x", "y", touchingDay))
+	}
+	return ExposureFinding{Direction: direction, Address: sanctioned, Hops: hops, Path: path, Matches: []SanctionedAddress{row}}
+}
+
+func TestAssessSanctionsRiskRuleTable(t *testing.T) {
+	t.Parallel()
+
+	listedOn := day(100)
+
+	tests := []struct {
+		name      string
+		direct    []SanctionedAddress
+		findings  []ExposureFinding
+		wantLevel SanctionsRiskLevel
+		wantRules []SanctionsRiskRule
+	}{
+		{
+			name:      "nothing known",
+			wantLevel: SanctionsRiskNone,
+			wantRules: []SanctionsRiskRule{},
+		},
+		{
+			name:      "the address is listed",
+			direct:    []SanctionedAddress{riskRow("subject", &listedOn, false)},
+			wantLevel: SanctionsRiskCritical,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleListed},
+		},
+		{
+			name:      "the address was listed and removed",
+			direct:    []SanctionedAddress{riskRow("subject", &listedOn, true)},
+			wantLevel: SanctionsRiskMedium,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleDelisted},
+		},
+		{
+			name: "one active row among removed ones keeps the address listed",
+			direct: []SanctionedAddress{
+				riskRow("subject", &listedOn, true),
+				riskRow("subject", &listedOn, false),
+			},
+			wantLevel: SanctionsRiskCritical,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleListed},
+		},
+		{
+			name:      "direct transfer after the listing",
+			findings:  []ExposureFinding{riskFinding(ExposureDirectionOutbound, "s", 1, 150, riskRow("s", &listedOn, false))},
+			wantLevel: SanctionsRiskHigh,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleDirectTransfer},
+		},
+		{
+			name:      "direct transfer on the listing day",
+			findings:  []ExposureFinding{riskFinding(ExposureDirectionInbound, "s", 1, 100, riskRow("s", &listedOn, false))},
+			wantLevel: SanctionsRiskHigh,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleDirectTransfer},
+		},
+		{
+			name:      "direct transfer before the listing",
+			findings:  []ExposureFinding{riskFinding(ExposureDirectionInbound, "s", 1, 50, riskRow("s", &listedOn, false))},
+			wantLevel: SanctionsRiskMedium,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleDirectTransferBeforeListing},
+		},
+		{
+			name:      "direct transfer with an unknown listing date is not given the benefit of the doubt",
+			findings:  []ExposureFinding{riskFinding(ExposureDirectionInbound, "s", 1, 50, riskRow("s", nil, false))},
+			wantLevel: SanctionsRiskHigh,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleDirectTransfer},
+		},
+		{
+			name:      "two hops",
+			findings:  []ExposureFinding{riskFinding(ExposureDirectionInbound, "s", 2, 150, riskRow("s", &listedOn, false))},
+			wantLevel: SanctionsRiskMedium,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleTwoHops},
+		},
+		{
+			name:      "three hops",
+			findings:  []ExposureFinding{riskFinding(ExposureDirectionInbound, "s", 3, 150, riskRow("s", &listedOn, false))},
+			wantLevel: SanctionsRiskLow,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleThreeOrMoreHops},
+		},
+		{
+			name:      "five hops",
+			findings:  []ExposureFinding{riskFinding(ExposureDirectionOutbound, "s", 5, 150, riskRow("s", &listedOn, false))},
+			wantLevel: SanctionsRiskLow,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleThreeOrMoreHops},
+		},
+		{
+			name:      "direct transfer with a delisted address",
+			findings:  []ExposureFinding{riskFinding(ExposureDirectionInbound, "s", 1, 150, riskRow("s", &listedOn, true))},
+			wantLevel: SanctionsRiskLow,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRulePathToDelisted},
+		},
+		{
+			name: "the highest rule sets the level and comes first",
+			findings: []ExposureFinding{
+				riskFinding(ExposureDirectionInbound, "far", 3, 150, riskRow("far", &listedOn, false)),
+				riskFinding(ExposureDirectionOutbound, "near", 1, 150, riskRow("near", &listedOn, false)),
+				riskFinding(ExposureDirectionInbound, "gone", 1, 150, riskRow("gone", &listedOn, true)),
+				riskFinding(ExposureDirectionInbound, "mid", 2, 150, riskRow("mid", &listedOn, false)),
+			},
+			wantLevel: SanctionsRiskHigh,
+			wantRules: []SanctionsRiskRule{
+				SanctionsRiskRuleDirectTransfer,
+				SanctionsRiskRuleTwoHops,
+				SanctionsRiskRuleThreeOrMoreHops,
+				SanctionsRiskRulePathToDelisted,
+			},
+		},
+		{
+			name:      "a listed address with paths stays critical",
+			direct:    []SanctionedAddress{riskRow("subject", &listedOn, false)},
+			findings:  []ExposureFinding{riskFinding(ExposureDirectionOutbound, "s", 1, 150, riskRow("s", &listedOn, false))},
+			wantLevel: SanctionsRiskCritical,
+			wantRules: []SanctionsRiskRule{SanctionsRiskRuleListed, SanctionsRiskRuleDirectTransfer},
+		},
+	}
+
+	for _, test := range tests {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			assessment := AssessSanctionsRisk("subject", test.direct, test.findings, nil)
+			if assessment.Level != test.wantLevel {
+				t.Fatalf("level = %q, want %q", assessment.Level, test.wantLevel)
+			}
+			rules := make([]SanctionsRiskRule, 0, len(assessment.Reasons))
+			for _, reason := range assessment.Reasons {
+				rules = append(rules, reason.Rule)
+				if reason.Level != SanctionsRiskRuleLevels[reason.Rule] {
+					t.Fatalf("reason %q has level %q, the table says %q", reason.Rule, reason.Level, SanctionsRiskRuleLevels[reason.Rule])
+				}
+			}
+			if !reflect.DeepEqual(rules, test.wantRules) {
+				t.Fatalf("rules = %v, want %v", rules, test.wantRules)
+			}
+			if assessment.Incomplete {
+				t.Fatal("incomplete without coverage")
+			}
+		})
+	}
+}
+
+func TestSanctionsRiskRuleTableCoversEveryRule(t *testing.T) {
+	t.Parallel()
+
+	rules := []SanctionsRiskRule{
+		SanctionsRiskRuleListed,
+		SanctionsRiskRuleDelisted,
+		SanctionsRiskRuleDirectTransfer,
+		SanctionsRiskRuleDirectTransferBeforeListing,
+		SanctionsRiskRuleTwoHops,
+		SanctionsRiskRuleThreeOrMoreHops,
+		SanctionsRiskRulePathToDelisted,
+	}
+	if len(SanctionsRiskRuleLevels) != len(rules) {
+		t.Fatalf("the table has %d rows, want %d", len(SanctionsRiskRuleLevels), len(rules))
+	}
+	for _, rule := range rules {
+		level, ok := SanctionsRiskRuleLevels[rule]
+		if !ok {
+			t.Fatalf("rule %q has no level", rule)
+		}
+		if _, alertable := level.AlertSeverity(); !alertable {
+			t.Fatalf("rule %q has level %q, which never alerts", rule, level)
+		}
+	}
+}
+
+func TestAssessSanctionsRiskReasonsCarryTheirEvidence(t *testing.T) {
+	t.Parallel()
+
+	listedOn := day(100)
+	direct := []SanctionedAddress{riskRow("subject", &listedOn, true)}
+	finding := riskFinding(ExposureDirectionOutbound, "s", 2, 150, riskRow("s", &listedOn, false))
+
+	assessment := AssessSanctionsRisk("subject", direct, []ExposureFinding{finding}, nil)
+	if len(assessment.Reasons) != 2 {
+		t.Fatalf("reasons = %d, want 2", len(assessment.Reasons))
+	}
+
+	// Same level (medium): ordered by key, so the outbound path comes first.
+	path, self := assessment.Reasons[0], assessment.Reasons[1]
+	if path.Key() != "outbound:s" || path.Finding == nil || path.Finding.Hops != 2 || path.SanctionedAddress != "s" || len(path.Matches) != 1 {
+		t.Fatalf("path reason = %+v", path)
+	}
+	if self.Key() != "self:subject" || self.Finding != nil || self.SanctionedAddress != "subject" || len(self.Matches) != 1 {
+		t.Fatalf("self reason = %+v", self)
+	}
+	if want := []string{"outbound:s", "self:subject"}; !reflect.DeepEqual(assessment.ReasonKeys(), want) {
+		t.Fatalf("keys = %v, want %v", assessment.ReasonKeys(), want)
+	}
+}
+
+func TestAssessSanctionsRiskIncomplete(t *testing.T) {
+	t.Parallel()
+
+	whole := ExposureCoverage{Direction: ExposureDirectionInbound, StoppedAtServices: []ExposureServiceStop{{Address: "e", EntityType: "exchange"}}}
+	cut := ExposureCoverage{Direction: ExposureDirectionOutbound, Truncated: true, TruncationReasons: []string{ExposureTruncatedAddressBudget}}
+
+	if AssessSanctionsRisk("subject", nil, nil, []ExposureCoverage{whole}).Incomplete {
+		t.Fatal("stopping at a service is the rule working, not an incomplete trace")
+	}
+	assessment := AssessSanctionsRisk("subject", nil, nil, []ExposureCoverage{whole, cut})
+	if !assessment.Incomplete || assessment.Level != SanctionsRiskNone {
+		t.Fatalf("assessment = %+v, want none and incomplete", assessment)
+	}
+}
+
+func TestCompareSanctionsRiskLevel(t *testing.T) {
+	t.Parallel()
+
+	ordered := []SanctionsRiskLevel{SanctionsRiskNone, SanctionsRiskLow, SanctionsRiskMedium, SanctionsRiskHigh, SanctionsRiskCritical}
+	for index := 1; index < len(ordered); index++ {
+		if CompareSanctionsRiskLevel(ordered[index], ordered[index-1]) <= 0 {
+			t.Fatalf("%q should be above %q", ordered[index], ordered[index-1])
+		}
+		if CompareSanctionsRiskLevel(ordered[index-1], ordered[index]) >= 0 {
+			t.Fatalf("%q should be below %q", ordered[index-1], ordered[index])
+		}
+	}
+	if CompareSanctionsRiskLevel(SanctionsRiskHigh, SanctionsRiskHigh) != 0 {
+		t.Fatal("equal levels should compare equal")
+	}
+	if _, alertable := SanctionsRiskNone.AlertSeverity(); alertable {
+		t.Fatal("none must not alert")
+	}
+	for level, want := range map[SanctionsRiskLevel]AlertSeverity{
+		SanctionsRiskLow: AlertSeverityLow, SanctionsRiskMedium: AlertSeverityMedium,
+		SanctionsRiskHigh: AlertSeverityHigh, SanctionsRiskCritical: AlertSeverityCritical,
+	} {
+		if got, alertable := level.AlertSeverity(); !alertable || got != want {
+			t.Fatalf("%q maps to %q (%v), want %q", level, got, alertable, want)
+		}
+	}
+}
+
+func TestCompareSanctionsRisk(t *testing.T) {
+	t.Parallel()
+
+	listedOn := day(100)
+	near := riskFinding(ExposureDirectionOutbound, "near", 1, 150, riskRow("near", &listedOn, false))
+	far := riskFinding(ExposureDirectionInbound, "far", 3, 150, riskRow("far", &listedOn, false))
+	nearDelisted := riskFinding(ExposureDirectionOutbound, "near", 1, 150, riskRow("near", &listedOn, true))
+
+	tests := []struct {
+		name         string
+		previous     *SanctionsRiskSnapshot
+		findings     []ExposureFinding
+		wantRaised   bool
+		wantNew      []string
+		wantRevision int
+	}{
+		{
+			name:         "first assessment without findings",
+			wantNew:      []string{},
+			wantRevision: 0,
+		},
+		{
+			name:         "first assessment with a finding",
+			findings:     []ExposureFinding{near},
+			wantRaised:   true,
+			wantNew:      []string{"outbound:near"},
+			wantRevision: 1,
+		},
+		{
+			name:         "the same assessment again",
+			previous:     &SanctionsRiskSnapshot{Level: SanctionsRiskHigh, ReasonKeys: []string{"outbound:near"}, Revision: 1},
+			findings:     []ExposureFinding{near},
+			wantNew:      []string{},
+			wantRevision: 1,
+		},
+		{
+			name:         "a new sanctioned address at a lower level is still news",
+			previous:     &SanctionsRiskSnapshot{Level: SanctionsRiskHigh, ReasonKeys: []string{"outbound:near"}, Revision: 1},
+			findings:     []ExposureFinding{near, far},
+			wantNew:      []string{"inbound:far"},
+			wantRevision: 2,
+		},
+		{
+			name:         "the level went up for a known address",
+			previous:     &SanctionsRiskSnapshot{Level: SanctionsRiskLow, ReasonKeys: []string{"outbound:near"}, Revision: 4},
+			findings:     []ExposureFinding{near},
+			wantRaised:   true,
+			wantNew:      []string{},
+			wantRevision: 5,
+		},
+		{
+			name:         "a delisting lowers the level without a new revision",
+			previous:     &SanctionsRiskSnapshot{Level: SanctionsRiskHigh, ReasonKeys: []string{"outbound:near"}, Revision: 2},
+			findings:     []ExposureFinding{nearDelisted},
+			wantNew:      []string{},
+			wantRevision: 2,
+		},
+		{
+			name:         "a reason that went away is not news",
+			previous:     &SanctionsRiskSnapshot{Level: SanctionsRiskHigh, ReasonKeys: []string{"inbound:far", "outbound:near"}, Revision: 2},
+			findings:     []ExposureFinding{near},
+			wantNew:      []string{},
+			wantRevision: 2,
+		},
+		{
+			name:         "listed again after a delisting",
+			previous:     &SanctionsRiskSnapshot{Level: SanctionsRiskLow, ReasonKeys: []string{"outbound:near"}, Revision: 2},
+			findings:     []ExposureFinding{near},
+			wantRaised:   true,
+			wantNew:      []string{},
+			wantRevision: 3,
+		},
+	}
+
+	for _, test := range tests {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			change := CompareSanctionsRisk(test.previous, AssessSanctionsRisk("subject", nil, test.findings, nil))
+			if change.Raised != test.wantRaised || !reflect.DeepEqual(change.NewReasonKeys, test.wantNew) || change.Revision != test.wantRevision {
+				t.Fatalf("change = %+v, want raised=%v new=%v revision=%d", change, test.wantRaised, test.wantNew, test.wantRevision)
+			}
+			if change.Newsworthy() != (test.wantRaised || len(test.wantNew) > 0) {
+				t.Fatalf("newsworthy = %v", change.Newsworthy())
+			}
+		})
+	}
+}
+
+// memoryExposureSource serves a fixed graph the way a store would: per
+// frontier address, the transfers within the bound.
+type memoryExposureSource struct {
+	transfers   []Transfer
+	sanctioned  map[string][]SanctionedAddress
+	entityTypes map[string][]string
+	failOn      string
+	calls       []string
+	limits      []int
+}
+
+var errMemoryExposureSource = errors.New("storage failed")
+
+func (m *memoryExposureSource) ExposureTransfers(_ context.Context, direction ExposureDirection, frontier []ExposureFrontierEntry, limit int) ([]Transfer, error) {
+	m.calls = append(m.calls, "transfers")
+	m.limits = append(m.limits, limit)
+	if m.failOn == "transfers" {
+		return nil, errMemoryExposureSource
+	}
+	var found []Transfer
+	for _, entry := range frontier {
+		for _, candidate := range m.transfers {
+			near, _ := transferEnds(direction, candidate)
+			if near != entry.Address {
+				continue
+			}
+			if !entry.Bound.IsZero() {
+				if direction == ExposureDirectionInbound && candidate.ObservedAt.After(entry.Bound) {
+					continue
+				}
+				if direction == ExposureDirectionOutbound && candidate.ObservedAt.Before(entry.Bound) {
+					continue
+				}
+			}
+			found = append(found, candidate)
+		}
+	}
+	return found, nil
+}
+
+func (m *memoryExposureSource) SanctionedAddresses(_ context.Context, addresses []string) (map[string][]SanctionedAddress, error) {
+	m.calls = append(m.calls, "sanctioned")
+	if m.failOn == "sanctioned" {
+		return nil, errMemoryExposureSource
+	}
+	found := map[string][]SanctionedAddress{}
+	for _, address := range addresses {
+		if rows, ok := m.sanctioned[address]; ok {
+			found[address] = rows
+		}
+	}
+	return found, nil
+}
+
+func (m *memoryExposureSource) AddressEntityTypes(_ context.Context, addresses []string) (map[string][]string, error) {
+	m.calls = append(m.calls, "entity_types")
+	if m.failOn == "entity_types" {
+		return nil, errMemoryExposureSource
+	}
+	found := map[string][]string{}
+	for _, address := range addresses {
+		if entityTypes, ok := m.entityTypes[address]; ok {
+			found[address] = entityTypes
+		}
+	}
+	return found, nil
+}
+
+func TestRunExposureTraceReadsThreeTimesPerHop(t *testing.T) {
+	t.Parallel()
+
+	source := &memoryExposureSource{
+		transfers: []Transfer{
+			transfer("s", "a", 3),
+			transfer("a", "x", 5),
+			transfer("e", "x", 6),
+			transfer("s", "e", 1),
+		},
+		sanctioned:  listed("s"),
+		entityTypes: map[string][]string{"e": {"exchange"}},
+	}
+
+	trace, err := RunExposureTrace(context.Background(), source, "x", ExposureDirectionInbound, ExposureLimits{MaxHops: 2})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	findings := trace.Findings()
+	if len(findings) != 1 || pathString(findings[0].Path) != "s>a>x" {
+		t.Fatalf("findings = %+v, want the path through a and not the one through the exchange", findings)
+	}
+	wantCalls := []string{"transfers", "sanctioned", "entity_types", "transfers", "sanctioned", "entity_types"}
+	if !reflect.DeepEqual(source.calls, wantCalls) {
+		t.Fatalf("calls = %v, want %v", source.calls, wantCalls)
+	}
+	for _, limit := range source.limits {
+		if limit != DefaultExposureLimits().MaxTransfersPerAddress+1 {
+			t.Fatalf("read limit = %d, want one more than the per-address limit", limit)
+		}
+	}
+	if stops := trace.Coverage().StoppedAtServices; len(stops) != 1 || stops[0].Address != "e" {
+		t.Fatalf("stopped at = %+v, want the exchange", stops)
+	}
+}
+
+func TestRunExposureTraceStopsOnErrors(t *testing.T) {
+	t.Parallel()
+
+	for _, failOn := range []string{"transfers", "sanctioned", "entity_types"} {
+		source := &memoryExposureSource{transfers: []Transfer{transfer("a", "x", 5)}, failOn: failOn}
+		trace, err := RunExposureTrace(context.Background(), source, "x", ExposureDirectionInbound, ExposureLimits{})
+		if !errors.Is(err, errMemoryExposureSource) || trace != nil {
+			t.Fatalf("fail on %s: trace = %v, err = %v; want no trace and the storage error", failOn, trace, err)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	source := &memoryExposureSource{transfers: []Transfer{transfer("a", "x", 5)}}
+	if _, err := RunExposureTrace(ctx, source, "x", ExposureDirectionInbound, ExposureLimits{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if len(source.calls) != 0 {
+		t.Fatalf("a cancelled trace read %v", source.calls)
+	}
+}
