@@ -265,3 +265,51 @@ func CompareSanctionsRisk(previous *SanctionsRiskSnapshot, current SanctionsRisk
 	}
 	return change
 }
+
+// SanctionsRiskReasonSummary is a reason reduced to what a stored record or
+// an alert needs: which rule, about which address, and where to look.
+type SanctionsRiskReasonSummary struct {
+	Rule  SanctionsRiskRule  `json:"rule"`
+	Level SanctionsRiskLevel `json:"level"`
+	// Side is "self", "inbound" or "outbound".
+	Side              string   `json:"side"`
+	Hops              int      `json:"hops"`
+	SanctionedAddress string   `json:"sanctionedAddress"`
+	EntityNames       []string `json:"entityNames"`
+	// TxHashes are the transfers of the path, in the order the value moved.
+	TxHashes []string `json:"txHashes"`
+}
+
+// Summary returns the reasons in their compact form, in the same order.
+func (a SanctionsRiskAssessment) Summary() []SanctionsRiskReasonSummary {
+	summaries := make([]SanctionsRiskReasonSummary, 0, len(a.Reasons))
+	for _, reason := range a.Reasons {
+		summary := SanctionsRiskReasonSummary{
+			Rule:              reason.Rule,
+			Level:             reason.Level,
+			Side:              SanctionsRiskSubjectSelf,
+			SanctionedAddress: reason.SanctionedAddress,
+			EntityNames:       []string{},
+			TxHashes:          []string{},
+		}
+		seen := map[string]struct{}{}
+		for _, match := range reason.Matches {
+			name := strings.TrimSpace(match.EntityName)
+			if _, duplicate := seen[name]; duplicate || name == "" {
+				continue
+			}
+			seen[name] = struct{}{}
+			summary.EntityNames = append(summary.EntityNames, name)
+		}
+		sort.Strings(summary.EntityNames)
+		if reason.Finding != nil {
+			summary.Side = string(reason.Finding.Direction)
+			summary.Hops = reason.Finding.Hops
+			for _, step := range reason.Finding.Path {
+				summary.TxHashes = append(summary.TxHashes, step.TxHash)
+			}
+		}
+		summaries = append(summaries, summary)
+	}
+	return summaries
+}
