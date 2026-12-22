@@ -92,14 +92,22 @@ func NewSanctionsScreeningService(repo repository.SanctionsScreeningRepository) 
 // ScreenAddresses checks each address against the stored sanctions list and
 // returns one result per input, in input order.
 func (s *SanctionsScreeningService) ScreenAddresses(ctx context.Context, addresses []string) (ScreeningResponse, error) {
+	response, _, err := s.screen(ctx, addresses)
+	return response, err
+}
+
+// screen is ScreenAddresses that also hands back the stored rows behind the
+// results, grouped by normalized address, for callers that apply rules to
+// them.
+func (s *SanctionsScreeningService) screen(ctx context.Context, addresses []string) (ScreeningResponse, map[string][]domain.SanctionedAddress, error) {
 	if s == nil || s.repo == nil {
-		return ScreeningResponse{}, ErrScreeningUnavailable
+		return ScreeningResponse{}, nil, ErrScreeningUnavailable
 	}
 	if len(addresses) == 0 {
-		return ScreeningResponse{}, fmt.Errorf("%w: at least one address is required", ErrScreeningInvalidRequest)
+		return ScreeningResponse{}, nil, fmt.Errorf("%w: at least one address is required", ErrScreeningInvalidRequest)
 	}
 	if len(addresses) > MaxScreeningBatchSize {
-		return ScreeningResponse{}, fmt.Errorf("%w: at most %d addresses per request", ErrScreeningInvalidRequest, MaxScreeningBatchSize)
+		return ScreeningResponse{}, nil, fmt.Errorf("%w: at most %d addresses per request", ErrScreeningInvalidRequest, MaxScreeningBatchSize)
 	}
 
 	results := make([]ScreeningResult, 0, len(addresses))
@@ -108,7 +116,7 @@ func (s *SanctionsScreeningService) ScreenAddresses(ctx context.Context, address
 	for index, raw := range addresses {
 		trimmed, err := validateScreeningAddress(raw)
 		if err != nil {
-			return ScreeningResponse{}, fmt.Errorf("%w: address %d %s", ErrScreeningInvalidRequest, index+1, err.Error())
+			return ScreeningResponse{}, nil, fmt.Errorf("%w: address %d %s", ErrScreeningInvalidRequest, index+1, err.Error())
 		}
 		key, family := domain.NormalizeScreeningAddress(trimmed)
 		results = append(results, ScreeningResult{
@@ -127,14 +135,14 @@ func (s *SanctionsScreeningService) ScreenAddresses(ctx context.Context, address
 	state, err := s.repo.ReadSanctionsListState(ctx, domain.SanctionsListOFACSDN)
 	if err != nil {
 		if errors.Is(err, db.ErrSanctionsListNotSynced) {
-			return ScreeningResponse{}, ErrScreeningUnavailable
+			return ScreeningResponse{}, nil, ErrScreeningUnavailable
 		}
-		return ScreeningResponse{}, err
+		return ScreeningResponse{}, nil, err
 	}
 
 	rowsByAddress, err := s.FindListedAddresses(ctx, lookupKeys)
 	if err != nil {
-		return ScreeningResponse{}, err
+		return ScreeningResponse{}, nil, err
 	}
 
 	for index := range results {
@@ -152,7 +160,7 @@ func (s *SanctionsScreeningService) ScreenAddresses(ctx context.Context, address
 	return ScreeningResponse{
 		List:    s.toScreeningListInfo(state),
 		Results: results,
-	}, nil
+	}, rowsByAddress, nil
 }
 
 // FindListedAddresses returns the stored rows, active and removed, for
