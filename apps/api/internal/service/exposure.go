@@ -52,6 +52,14 @@ type ExposureTransfer struct {
 	TokenAddress string `json:"tokenAddress,omitempty"`
 }
 
+// ExposureAmount is an amount of one token, in the token's own units.
+type ExposureAmount struct {
+	Amount      string `json:"amount"`
+	TokenSymbol string `json:"tokenSymbol"`
+	// TokenAddress is absent for the chain's native asset.
+	TokenAddress string `json:"tokenAddress,omitempty"`
+}
+
 // ExposureFinding is one path between the traced address and a sanctioned
 // address, with the transfers that make it up.
 type ExposureFinding struct {
@@ -67,6 +75,13 @@ type ExposureFinding struct {
 	// the listing date is unknown.
 	AfterListing *bool            `json:"afterListing,omitempty"`
 	Matches      []ScreeningMatch `json:"matches"`
+	// MaxAmount is the most value that can have moved between the sanctioned
+	// address and the traced address over the transfers the trace followed,
+	// by any route and not only along Path. It is an upper bound, not a
+	// measurement. It is absent when it cannot be stated: a limit cut the
+	// trace short, a transfer on the way has no readable amount, or the
+	// transfers on the way are in more than one token.
+	MaxAmount *ExposureAmount `json:"maxAmount,omitempty"`
 	// Path lists the transfers in the order the value moved.
 	Path []ExposureTransfer `json:"path"`
 }
@@ -279,6 +294,13 @@ func toExposureFinding(finding domain.ExposureFinding) ExposureFinding {
 		AfterListing:      finding.AfterListing(),
 		Matches:           make([]ScreeningMatch, 0, len(finding.Matches)),
 		Path:              make([]ExposureTransfer, 0, len(finding.Path)),
+	}
+	if finding.MaxAmount != nil {
+		converted.MaxAmount = &ExposureAmount{
+			Amount:       finding.MaxAmount.Amount,
+			TokenSymbol:  finding.MaxAmount.TokenSymbol,
+			TokenAddress: finding.MaxAmount.TokenAddress,
+		}
 	}
 	if finding.Active() {
 		converted.Status = ScreeningStatusListed

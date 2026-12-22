@@ -166,8 +166,134 @@ func TestSanctionsRiskServiceReasonsCarryEvidence(t *testing.T) {
 	if len(reason.Path) != 2 || reason.Path[0].From != screeningListedAddress || reason.Path[1].To != exposureSubject || reason.Path[0].TxHash == "" {
 		t.Fatalf("path = %+v", reason.Path)
 	}
+	if want := (ExposureAmount{Amount: "2500", TokenSymbol: "USDT", TokenAddress: "0xdac17f958d2ee523a2206206994597c13d831ec7"}); reason.MaxAmount == nil || *reason.MaxAmount != want {
+		t.Fatalf("maxAmount = %+v, want %+v", reason.MaxAmount, want)
+	}
 	if len(response.Coverage) != 1 || response.Coverage[0].Direction != "inbound" || response.Limits.MaxHops != 3 {
 		t.Fatalf("coverage = %+v limits = %+v", response.Coverage, response.Limits)
+	}
+}
+
+func TestSanctionsRiskServiceSmallInboundAmounts(t *testing.T) {
+	t.Parallel()
+
+	eth := func(from string, to string, dayOfYear int, amount string) domain.Transfer {
+		transfer := exposureTransfer(from, to, dayOfYear)
+		transfer.Amount, transfer.TokenSymbol, transfer.TokenAddress = amount, "ETH", ""
+		return transfer
+	}
+	usdt := func(from string, to string, dayOfYear int, amount string) domain.Transfer {
+		transfer := exposureTransfer(from, to, dayOfYear)
+		transfer.Amount = amount
+		return transfer
+	}
+
+	tests := []struct {
+		name       string
+		transfers  []domain.Transfer
+		wantLevel  string
+		wantRule   string
+		wantAmount string
+	}{
+		{
+			name:       "0.1 ETH sent straight in from a listed address",
+			transfers:  []domain.Transfer{eth(screeningListedAddress, exposureSubject, 5, "0.1")},
+			wantLevel:  "low",
+			wantRule:   "small_inbound_from_listed",
+			wantAmount: "0.1",
+		},
+		{
+			name:       "exactly the small amount",
+			transfers:  []domain.Transfer{eth(screeningListedAddress, exposureSubject, 5, "0.1"), eth(screeningListedAddress, exposureSubject, 6, "0.1")},
+			wantLevel:  "low",
+			wantRule:   "small_inbound_from_listed",
+			wantAmount: "0.2",
+		},
+		{
+			name:       "small transfers that add up to more",
+			transfers:  []domain.Transfer{eth(screeningListedAddress, exposureSubject, 5, "0.1"), eth(screeningListedAddress, exposureSubject, 6, "0.1"), eth(screeningListedAddress, exposureSubject, 7, "0.1")},
+			wantLevel:  "high",
+			wantRule:   "direct_transfer_with_listed",
+			wantAmount: "0.3",
+		},
+		{
+			name: "a small direct transfer next to a larger one through another address",
+			transfers: []domain.Transfer{
+				eth(screeningListedAddress, exposureSubject, 9, "0.1"),
+				eth(screeningListedAddress, exposureHopA, 3, "50"),
+				eth(exposureHopA, exposureSubject, 5, "30"),
+			},
+			wantLevel:  "high",
+			wantRule:   "direct_transfer_with_listed",
+			wantAmount: "30.1",
+		},
+		{
+			name: "little came through, though much went in at the far end",
+			transfers: []domain.Transfer{
+				eth(screeningListedAddress, exposureHopA, 3, "50"),
+				eth(exposureHopA, exposureSubject, 5, "0.05"),
+			},
+			wantLevel:  "low",
+			wantRule:   "small_inbound_from_listed",
+			wantAmount: "0.05",
+		},
+		{
+			name:       "a stablecoin at its small amount",
+			transfers:  []domain.Transfer{usdt(screeningListedAddress, exposureSubject, 5, "1000")},
+			wantLevel:  "low",
+			wantRule:   "small_inbound_from_listed",
+			wantAmount: "1000",
+		},
+		{
+			name:       "a stablecoin above it",
+			transfers:  []domain.Transfer{usdt(screeningListedAddress, exposureSubject, 5, "1000.5")},
+			wantLevel:  "high",
+			wantRule:   "direct_transfer_with_listed",
+			wantAmount: "1000.5",
+		},
+		{
+			name:       "a small amount paid out to a listed address stays high",
+			transfers:  []domain.Transfer{eth(exposureSubject, screeningListedAddress, 5, "0.001")},
+			wantLevel:  "high",
+			wantRule:   "direct_transfer_with_listed",
+			wantAmount: "0.001",
+		},
+		{
+			name: "an unknown amount gets no benefit of the doubt",
+			transfers: []domain.Transfer{
+				eth(screeningListedAddress, exposureSubject, 5, "0.1"),
+				{From: screeningListedAddress, To: exposureSubject, TxHash: "0xnft", ObservedAt: exposureDay(6), TokenSymbol: "APE", TokenAddress: "0x00000000000000000000000000000000000000ee"},
+			},
+			wantLevel: "high",
+			wantRule:  "direct_transfer_with_listed",
+		},
+	}
+
+	for _, test := range tests {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			response, err := newRiskTestService(&fakeExposureGraph{transfers: test.transfers}, newScreeningTestRepository()).
+				AssessAddress(context.Background(), ExposureRequest{Address: exposureSubject})
+			if err != nil {
+				t.Fatalf("assess: %v", err)
+			}
+			if response.Level != test.wantLevel || len(response.Reasons) != 1 || response.Reasons[0].Rule != test.wantRule {
+				t.Fatalf("level %q reasons %+v, want %q by %q", response.Level, response.Reasons, test.wantLevel, test.wantRule)
+			}
+			got := ""
+			if amount := response.Reasons[0].MaxAmount; amount != nil {
+				got = amount.Amount
+			}
+			if got != test.wantAmount {
+				t.Fatalf("maxAmount = %q, want %q", got, test.wantAmount)
+			}
+			// The reason stays, whatever its level.
+			if response.Reasons[0].SanctionedAddress != screeningListedAddress || len(response.Reasons[0].Path) == 0 {
+				t.Fatalf("reason lost its evidence: %+v", response.Reasons[0])
+			}
+		})
 	}
 }
 
