@@ -215,6 +215,14 @@ func NewExchangeListingRegistryStoreFromClients(
 	return NewPostgresExchangeListingRegistryStoreFromPool(clients.Postgres)
 }
 
+func NewSanctionsStoreFromClients(clients *StorageClients) *PostgresSanctionsStore {
+	if clients == nil || clients.Postgres == nil {
+		return nil
+	}
+
+	return NewPostgresSanctionsStoreFromPool(clients.Postgres)
+}
+
 func NewSignalEventStoreFromClients(clients *StorageClients) *PostgresSignalEventStore {
 	if clients == nil {
 		return nil
