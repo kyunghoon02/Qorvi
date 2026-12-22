@@ -48,6 +48,10 @@ func main() {
 		Upbit:   providers.NewUpbitExchangeListingClient("", nil),
 		Bithumb: providers.NewBithumbExchangeListingClient("", nil),
 	}
+	sanctionsListSync := SanctionsListSyncService{
+		Source:          providers.NewOFACSanctionsListClient(sanctionsListURLFromEnv(), nil),
+		MaxRemovalRatio: sanctionsSyncMaxRemovalRatioFromEnv(),
+	}
 
 	var clients *db.StorageClients
 	if requiresWorkerStorage(mode) {
@@ -171,6 +175,19 @@ func main() {
 		}
 		exchangeListingRegistrySync.Store = db.NewExchangeListingRegistryStoreFromClients(clients)
 		exchangeListingRegistrySync.JobRuns = db.NewJobRunStoreFromClients(clients)
+		sanctionsListSync.Store = db.NewSanctionsStoreFromClients(clients)
+		sanctionsListSync.JobRuns = db.NewJobRunStoreFromClients(clients)
+	}
+
+	// The shared dispatcher below already takes fifteen positional services, so
+	// this mode is handled here instead of adding a sixteenth.
+	if mode == workerModeSanctionsListSync {
+		output, err := runSanctionsListSyncMode(appCtx, sanctionsListSync)
+		if err != nil {
+			log.Fatalf("worker execution failed: %v", err)
+		}
+		fmt.Println(output)
+		return
 	}
 
 	autoIndexLoop := NewAutoIndexLoopService(seedDiscovery, watchlistBootstrap, ingest)
@@ -358,5 +375,6 @@ func requiresWorkerStorage(mode string) bool {
 		mode == workerModeAlertDeliveryRetryBatch ||
 		mode == workerModeWalletTrackingSubscriptionSync ||
 		mode == workerModeExchangeListingRegistrySync ||
+		mode == workerModeSanctionsListSync ||
 		mode == workerModeBillingSubscriptionSync
 }
