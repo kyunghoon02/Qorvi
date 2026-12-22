@@ -44,6 +44,7 @@
     "format": "biome format --write .",
     "check": "corepack pnpm lint:web && corepack pnpm typecheck:web && corepack pnpm test:web && corepack pnpm go:vet && corepack pnpm go:test",
     "go:fmt": "gofmt -w .",
+    "go:check": "./scripts/go-check.sh",
     "go:vet": "for dir in apps/api apps/workers packages/domain packages/config packages/providers packages/db packages/intelligence packages/ops packages/billing; do (cd \"$dir\" && go vet ./...) || exit 1; done",
     "go:test": "for dir in apps/api apps/workers packages/domain packages/config packages/providers packages/db packages/intelligence packages/ops packages/billing; do (cd \"$dir\" && go test ./...) || exit 1; done",
     "go:list": "for dir in apps/api apps/workers packages/domain packages/config packages/providers packages/db packages/intelligence packages/ops packages/billing; do (cd \"$dir\" && go list ./...) || exit 1; done"
