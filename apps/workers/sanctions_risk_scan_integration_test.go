@@ -124,6 +124,22 @@ func (d *riskScanDatabase) count(sql string, args ...any) int {
 func (d *riskScanDatabase) transfer(wallet string, direction string, counterparty string, day int) {
 	d.t.Helper()
 
+	d.txCount++
+	d.transferOf(fmt.Sprintf("0xtx%04d", d.txCount), wallet, direction, counterparty, day, "1.5", "USDT", "0xDAC17F958D2ee523a2206206994597C13D831ec7")
+}
+
+// ether stores a transfer of the native asset, which has no token contract.
+// The same txHash can be stored from both of its wallets, the way an indexer
+// that follows both of them would.
+func (d *riskScanDatabase) ether(txHash string, wallet string, direction string, counterparty string, day int, amount string) {
+	d.t.Helper()
+
+	d.transferOf(txHash, wallet, direction, counterparty, day, amount, "ETH", "")
+}
+
+func (d *riskScanDatabase) transferOf(txHash string, wallet string, direction string, counterparty string, day int, amount string, tokenSymbol string, tokenAddress string) {
+	d.t.Helper()
+
 	stored := func(address string) string { return "0x" + strings.ToUpper(address[2:]) }
 	var walletID string
 	err := d.clients.Postgres.QueryRow(context.Background(), `
@@ -138,15 +154,32 @@ SELECT id::text FROM existing UNION ALL SELECT id::text FROM inserted`, stored(w
 	if err != nil {
 		d.t.Fatalf("index wallet %s: %v", wallet, err)
 	}
-	d.txCount++
 	d.exec(`
 INSERT INTO transactions (
   chain, tx_hash, wallet_id, direction, counterparty_chain, counterparty_address,
   amount, token_symbol, token_address, raw_payload_path, observed_at
-) VALUES ('evm', $1, $2, $3, 'evm', $4, '1.5', 'USDT', '0xDAC17F958D2ee523a2206206994597C13D831ec7', 'test://payload', $5)`,
-		fmt.Sprintf("0xtx%04d", d.txCount), walletID, direction, stored(counterparty),
+) VALUES ('evm', $1, $2, $3, 'evm', $4, $5, $6, NULLIF($7, ''), 'test://payload', $8)`,
+		txHash, walletID, direction, stored(counterparty), amount, tokenSymbol, tokenAddress,
 		time.Date(2026, time.June, day, 12, 0, 0, 0, time.UTC),
 	)
+}
+
+// storedReason reads one field of the stored reason about a sanctioned
+// address. A field that is absent comes back empty.
+func (d *riskScanDatabase) storedReason(address string, sanctioned string, path ...string) string {
+	d.t.Helper()
+
+	var value *string
+	if err := d.clients.Postgres.QueryRow(context.Background(), `
+SELECT reason #>> $3
+FROM sanctions_risk_assessments, jsonb_array_elements(reasons) AS reason
+WHERE address = $1 AND reason->>'sanctionedAddress' = $2`, address, sanctioned, path).Scan(&value); err != nil {
+		d.t.Fatalf("read stored reason of %s about %s: %v", address, sanctioned, err)
+	}
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 func (d *riskScanDatabase) syncList(publishedOn time.Time, addresses ...string) {
@@ -303,13 +336,7 @@ func TestSanctionsRiskScanOverPostgres(t *testing.T) {
 	if report.Changed != 0 || report.AlertEvents != 0 || events() != 4 {
 		t.Fatalf("scan after a delisting: %+v, %d events", report, events())
 	}
-	var delistedRule string
-	if err := database.clients.Postgres.QueryRow(context.Background(), `
-SELECT reason->>'rule'
-FROM sanctions_risk_assessments, jsonb_array_elements(reasons) AS reason
-WHERE address = $1 AND reason->>'sanctionedAddress' = $2`, exposed, firstListed).Scan(&delistedRule); err != nil {
-		t.Fatalf("read stored reasons: %v", err)
-	}
+	delistedRule := database.storedReason(exposed, firstListed, "rule")
 	if delistedRule != "path_to_delisted" || database.assessment(exposed).revision != 2 {
 		t.Fatalf("after delisting: rule %q, assessment %+v", delistedRule, database.assessment(exposed))
 	}
@@ -317,6 +344,115 @@ WHERE address = $1 AND reason->>'sanctionedAddress' = $2`, exposed, firstListed)
 	// Every scan left a job run behind.
 	if runs := database.count(`SELECT count(*) FROM job_runs WHERE job_name = 'sanctions-risk-scan' AND status = 'succeeded'`); runs != 6 {
 		t.Fatalf("job runs = %d, want 6", runs)
+	}
+}
+
+// The scan over real rows for the case the small amount rule exists for: an
+// address that was sent a little from a listed address, the way a sanctioned
+// mixer was used to send 0.1 ETH to well-known wallets in August 2022.
+func TestSanctionsRiskScanOverPostgresSmallInboundAmounts(t *testing.T) {
+	database := newRiskScanDatabase(t)
+
+	dusted, viaHop, payer := riskScanAddress("a1"), riskScanAddress("a2"), riskScanAddress("a3")
+	hop := riskScanAddress("b1")
+	listed := riskScanAddress("5a")
+	start := time.Date(2026, time.December, 22, 3, 0, 0, 0, time.UTC)
+
+	database.syncList(time.Date(2026, time.December, 18, 0, 0, 0, 0, time.UTC), listed)
+
+	// dusted: 0.1 ETH straight from the listed address, and nothing else from it.
+	database.ether("0xdust01", dusted, "inbound", listed, 5, "0.1")
+	database.ether("0xclean1", dusted, "inbound", riskScanAddress("c1"), 6, "12")
+	// viaHop: the listed address paid 50 to hop, and hop passed 0.05 on. Both
+	// wallets of that transfer are indexed, so it is stored twice.
+	database.ether("0xhopin1", hop, "inbound", listed, 3, "50")
+	database.ether("0xhopout", hop, "outbound", viaHop, 4, "0.05")
+	database.ether("0xhopout", viaHop, "inbound", hop, 4, "0.05")
+	// payer: sent 0.001 ETH to the listed address. Small, but its own act.
+	database.ether("0xpaid01", payer, "outbound", listed, 5, "0.001")
+
+	var watchlistID string
+	if err := database.clients.Postgres.QueryRow(
+		context.Background(),
+		`INSERT INTO watchlists (owner_user_id, name) VALUES ('user_1', 'counterparties') RETURNING id::text`,
+	).Scan(&watchlistID); err != nil {
+		t.Fatalf("insert watchlist: %v", err)
+	}
+	for _, address := range []string{dusted, viaHop, payer} {
+		database.exec(`INSERT INTO watchlist_items (watchlist_id, item_type, item_key) VALUES ($1, 'wallet', $2)`, watchlistID, "evm:"+address)
+	}
+	// The rule asks for medium and above.
+	database.alertRule("user_1", watchlistID, "sanctions", 0)
+	events := func(address string) int {
+		return database.count(`SELECT count(*) FROM alert_events WHERE payload->>'address' = $1`, address)
+	}
+
+	// 1. Small amounts in are recorded as low, with what made them low, and
+	// stay below the rule. The payment out is high.
+	report := database.scan(start)
+	if report.Assessed != 3 || report.Changed != 3 || report.AlertEvents != 1 {
+		t.Fatalf("first scan: %+v", report)
+	}
+	for _, address := range []string{dusted, viaHop} {
+		if got, want := database.assessment(address), (riskScanStoredRow{"low", 1, []string{"inbound:" + listed}}); !reflect.DeepEqual(got, want) {
+			t.Fatalf("assessment of %s = %+v, want %+v", address, got, want)
+		}
+		if rule := database.storedReason(address, listed, "rule"); rule != "small_inbound_from_listed" {
+			t.Fatalf("rule of %s = %q", address, rule)
+		}
+		if events(address) != 0 {
+			t.Fatalf("%s was alerted at level low by a rule that asks for medium", address)
+		}
+	}
+	if amount, symbol, token := database.storedReason(dusted, listed, "maxAmount", "amount"), database.storedReason(dusted, listed, "maxAmount", "tokenSymbol"), database.storedReason(dusted, listed, "maxAmount", "tokenAddress"); amount != "0.1" || symbol != "ETH" || token != "" {
+		t.Fatalf("dusted max amount = %q %q %q", amount, symbol, token)
+	}
+	// 50 went into hop; 0.05 came out. The transfer stored twice counts once.
+	if amount, hops := database.storedReason(viaHop, listed, "maxAmount", "amount"), database.storedReason(viaHop, listed, "hops"); amount != "0.05" || hops != "2" {
+		t.Fatalf("via hop: max amount %q over %q hops", amount, hops)
+	}
+	if got := database.assessment(payer); got.level != "high" || database.storedReason(payer, listed, "rule") != "direct_transfer_with_listed" ||
+		database.storedReason(payer, listed, "maxAmount", "amount") != "0.001" || events(payer) != 1 {
+		t.Fatalf("payer: %+v, rule %q, %d events", got, database.storedReason(payer, listed, "rule"), events(payer))
+	}
+
+	// 2. Nothing new: nothing is announced.
+	report = database.scan(start.Add(time.Hour))
+	if report.Changed != 0 || report.AlertEvents != 0 {
+		t.Fatalf("second scan: %+v", report)
+	}
+
+	// 3. More arrives. What was small no longer is: the level goes up, and
+	// that is news.
+	database.ether("0xdust02", dusted, "inbound", listed, 9, "3")
+	database.ether("0xhopout2", hop, "outbound", viaHop, 8, "20")
+	database.ether("0xhopout2", viaHop, "inbound", hop, 8, "20")
+	report = database.scan(start.Add(2 * time.Hour))
+	if report.Changed != 2 || report.AlertEvents != 2 {
+		t.Fatalf("third scan: %+v", report)
+	}
+	if got, want := database.assessment(dusted), (riskScanStoredRow{"high", 2, []string{"inbound:" + listed}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("assessment of dusted = %+v, want %+v", got, want)
+	}
+	if rule, amount := database.storedReason(dusted, listed, "rule"), database.storedReason(dusted, listed, "maxAmount", "amount"); rule != "direct_transfer_with_listed" || amount != "3.1" {
+		t.Fatalf("dusted after more arrived: rule %q, max amount %q", rule, amount)
+	}
+	if got, want := database.assessment(viaHop), (riskScanStoredRow{"medium", 2, []string{"inbound:" + listed}}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("assessment of viaHop = %+v, want %+v", got, want)
+	}
+	if rule, amount := database.storedReason(viaHop, listed, "rule"), database.storedReason(viaHop, listed, "maxAmount", "amount"); rule != "two_hops_from_listed" || amount != "20.05" {
+		t.Fatalf("via hop after more arrived: rule %q, max amount %q", rule, amount)
+	}
+
+	// The alert carries the amount, so whoever reads it sees why.
+	var severity, dedupKey, alertedAmount string
+	if err := database.clients.Postgres.QueryRow(context.Background(), `
+SELECT severity, dedup_key, payload #>> '{reasons,0,maxAmount,amount}'
+FROM alert_events WHERE payload->>'address' = $1`, dusted).Scan(&severity, &dedupKey, &alertedAmount); err != nil {
+		t.Fatalf("read alert event: %v", err)
+	}
+	if severity != "high" || !strings.HasSuffix(dedupKey, ":revision-2") || alertedAmount != "3.1" {
+		t.Fatalf("event = %s %s %s", severity, dedupKey, alertedAmount)
 	}
 }
 

@@ -472,6 +472,13 @@ func TestExposureTraceOverPostgres(t *testing.T) {
 	if !finding.Active() || finding.Matches[0].EntityUID != "100" {
 		t.Fatalf("matches = %+v", finding.Matches)
 	}
+	// Every row holds 1.5 USDT. The sanctioned address paid "a" once, so no
+	// more than that can have reached x, whichever of a's two routes it took.
+	// The token contract is stored in mixed case and compared in lowercase.
+	wantAmount := domain.ExposureTokenAmount{TokenAddress: "0xdac17f958d2ee523a2206206994597c13d831ec7", TokenSymbol: "USDT", Amount: "1.5"}
+	if finding.MaxAmount == nil || *finding.MaxAmount != wantAmount {
+		t.Fatalf("max amount = %+v, want %+v", finding.MaxAmount, wantAmount)
+	}
 
 	coverage := trace.Coverage()
 	if got, want := coverage.StoppedAtServices, []domain.ExposureServiceStop{{Address: exchange, EntityType: "exchange"}}; !reflect.DeepEqual(got, want) {
